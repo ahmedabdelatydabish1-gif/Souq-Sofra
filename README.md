@@ -75,6 +75,14 @@ dotnet ef migrations add <MigrationName> --project ../SouqSofra.Infrastructure -
 | SuperAdmin | `superadmin@souqsofra.com` |
 | User | `user@souqsofra.com` |
 
+**حساب مدير تجريبي جاهز (بدون إعداد):**
+
+| الدور | البريد | كلمة المرور |
+|---|---|---|
+| Admin | `demo.admin@souqsofra.com` | `SouqSofra@Demo2026` |
+
+> ⚠️ كلمة المرور هذه منشورة في المستودع؛ غيّرها أو احذف الحساب قبل أي نشر فعلي.
+
 لا توجد كلمات مرور افتراضية داخل المستودع. لتجهيزها على جهاز التطوير، من مجلد `Backend/SouqSofra.API` فعّل User Secrets مرة واحدة ثم أدخل كلمات مرور مختلفة وقوية (12 حرفاً على الأقل):
 
 ```bash

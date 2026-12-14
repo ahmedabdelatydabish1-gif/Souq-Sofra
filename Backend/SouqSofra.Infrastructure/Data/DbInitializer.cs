@@ -85,6 +85,8 @@ namespace SouqSofra.Infrastructure.Data
             await SeedBootstrapUserAsync(context, configuration, "User", "user@souqsofra.com", "مستخدم", 2);
             // Developer is provisioned as a super administrator; keep the password in server configuration only.
             await SeedBootstrapUserAsync(context, configuration, "Developer", "developer@souqsofra.com", "Developer", 3);
+            // Shared demo admin with a documented default password (see README). Override via BootstrapUsers:DemoAdmin:Password.
+            await SeedBootstrapUserAsync(context, configuration, "DemoAdmin", "demo.admin@souqsofra.com", "مدير تجريبي", 1, "SouqSofra@Demo2026");
 
             // 5. Seed Menu Categories
             if (!await context.Categories.AnyAsync())
@@ -268,9 +270,11 @@ namespace SouqSofra.Infrastructure.Data
             string accountKey,
             string defaultEmail,
             string fullName,
-            int roleId)
+            int roleId,
+            string? defaultPassword = null)
         {
             var password = configuration[$"BootstrapUsers:{accountKey}:Password"];
+            if (string.IsNullOrWhiteSpace(password)) password = defaultPassword;
             if (string.IsNullOrWhiteSpace(password)) return;
             if (password.Length < 12)
                 throw new InvalidOperationException($"Bootstrap password for {accountKey} must be at least 12 characters.");
