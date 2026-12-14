@@ -74,16 +74,16 @@ Tracks [PAYMENT_PLAN.md](PAYMENT_PLAN.md). Tick each item when it is done.
 - [x] Message template states that card numbers are never requested
 
 ## Phase 3: Customer frontend
-- [ ] Payment-method selector (three cards; disabled methods hidden)
-- [ ] Cash label changes with fulfillment (pay at branch or pay the driver)
-- [ ] Remove the hard-coded payment method and the pop-up-first logic
-- [ ] Clear the cart only after the server saves the order
-- [ ] Order status page `/order/:orderNumber?t=token`
-- [ ] Actions on the status page: Pay now / Retry / Send on WhatsApp / Pay on arrival
-- [ ] Status page checks the server for updates while payment is waiting
-- [ ] `/payment/success` and `/payment/cancel` pages
-- [ ] Payment types and fields in `models.ts`
-- [ ] Arabic and English text for every new label
+- [x] Payment-method selector (three cards; disabled methods hidden)
+- [x] Cash label changes with fulfillment (pay at branch or pay the driver)
+- [x] Remove the hard-coded payment method and the pop-up-first logic
+- [x] Clear the cart only after the server saves the order
+- [x] Order status page `/order/:orderId?t=token` (order ID, because order numbers restart every 48 hours)
+- [x] Actions on the status page: Send on WhatsApp / Pay on arrival (card Pay now / Retry buttons come with Phase 2.1)
+- [x] Status page checks the server for updates while payment is waiting
+- [x] `/payment/success` and `/payment/cancel` pages
+- [x] Payment types and fields in `models.ts`
+- [x] Arabic and English text for every new label
 
 ## Phase 4: Admin dashboard
 - [ ] Payment-method and payment-status badges on order lists

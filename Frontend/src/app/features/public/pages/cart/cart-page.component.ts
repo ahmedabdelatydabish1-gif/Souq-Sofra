@@ -1,6 +1,6 @@
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterModule } from '@angular/router';
+import { Router, RouterModule } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../../../core/services/api.service';
 import { CartService } from '../../../../core/services/cart.service';
@@ -11,6 +11,8 @@ import { LocationService } from '../../../../core/services/location.service';
 import { DEFAULT_DELIVERY_ZONES } from '../../../../core/data/default-delivery-zones';
 import { mergeDeliveryZones } from '../../../../core/utils/delivery-zone-settings';
 import { NotificationService } from '../../../../core/services/notification.service';
+import { RecentOrdersService } from '../../../../core/services/recent-orders.service';
+import { PaymentMethod } from '../../../../core/models/models';
 
 @Component({
   selector: 'app-cart-page',
@@ -187,10 +189,24 @@ import { NotificationService } from '../../../../core/services/notification.serv
                     <label class="block text-xs font-bold text-gray-700">{{ language.t('ملاحظات إضافية', 'Additional notes') }} <span class="font-normal text-gray-400">({{ language.t('اختياري', 'optional') }})</span>
                       <textarea [(ngModel)]="customerNotes" name="orderNotes" rows="2" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-3 text-sm outline-none transition focus:border-primary focus:bg-white focus:ring-4 focus:ring-orange-100" [placeholder]="language.t('أي تفاصيل تحب تضيفها', 'Add any extra details')"></textarea>
                     </label>
-                    <p class="flex items-start gap-2 rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-[11px] leading-5 text-emerald-800"><span aria-hidden="true">✓</span>{{ language.t('الدفع نقداً عند الاستلام أو من الفرع. هتراجع الطلب على واتساب بعد التأكيد.', 'Pay cash on delivery or at the branch. Review your order on WhatsApp after confirming.') }}</p>
+                    <fieldset>
+                      <legend class="mb-2 flex w-full items-center justify-between text-xs font-bold text-gray-700">{{ language.t('طريقة الدفع', 'Payment method') }} *
+                        @if (!paymentMethod()) { <span class="rounded-full bg-rose-50 px-2.5 py-1 text-[10px] font-bold text-rose-600">{{ language.t('اختيار مطلوب', 'Required') }}</span> }
+                      </legend>
+                      <div class="grid gap-2">
+                        @for (method of enabledMethods(); track method) {
+                          <button type="button" (click)="paymentMethod.set(method)" [attr.aria-pressed]="paymentMethod() === method"
+                            [class.border-primary]="paymentMethod() === method" [class.bg-orange-50]="paymentMethod() === method" [class.ring-2]="paymentMethod() === method" [class.ring-orange-100]="paymentMethod() === method"
+                            class="flex items-start gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 text-start transition hover:border-orange-200">
+                            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-lg" aria-hidden="true">{{ methodIcon(method) }}</span>
+                            <span><span class="block text-xs font-extrabold text-primaryDark">{{ methodTitle(method) }}</span><span class="mt-0.5 block text-[10px] leading-4 text-gray-500">{{ methodHint(method) }}</span></span>
+                          </button>
+                        }
+                      </div>
+                    </fieldset>
                     @if (errorMessage()) { <p role="alert" class="rounded-xl border border-rose-100 bg-rose-50 p-3 text-xs text-rose-700">{{ errorMessage() }}</p> }
                     <button type="button" (click)="buyNow()" [disabled]="isSubmitting()" class="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#16834b] px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-900/15 transition hover:-translate-y-0.5 hover:bg-[#116b3d] active:translate-y-0 disabled:cursor-wait disabled:opacity-50">
-                      <span aria-hidden="true">☘</span>{{ isSubmitting() ? language.t('جارٍ تجهيز الطلب…', 'Preparing your order…') : language.t('تأكيد الطلب عبر واتساب', 'Confirm order via WhatsApp') }}
+                      <span aria-hidden="true">☘</span>{{ isSubmitting() ? language.t('جارٍ إرسال الطلب…', 'Placing your order…') : submitLabel() }}
                     </button>
                     <p class="text-center text-[11px] leading-5 text-gray-500">
                       {{ language.t('بتأكيد الطلب فإنك توافق على', 'By placing an order you agree to the') }}
@@ -212,6 +228,8 @@ export class CartPageComponent implements OnInit {
   cart = inject(CartService);
   private api = inject(ApiService);
   private notifications = inject(NotificationService);
+  private router = inject(Router);
+  private recentOrders = inject(RecentOrdersService);
   language = inject(LanguageService);
   locationService = inject(LocationService);
   readonly emirates = ['أبوظبي', 'دبي', 'الشارقة', 'عجمان', 'أم القيوين', 'رأس الخيمة', 'الفجيرة'];
@@ -249,13 +267,17 @@ export class CartPageComponent implements OnInit {
     return /^5\d{8}$/.test(digits);
   }
 
-  /** Digits-only WhatsApp number that receives orders; overridden by the `WhatsApp` site setting. */
-  private whatsAppNumber = '201001415548';
+  /** Payment methods the restaurant has switched on (site setting `PaymentMethodsEnabled`; card stays off until the provider is connected). */
+  enabledMethods = signal<PaymentMethod[]>(['Cash', 'WhatsApp']);
+  paymentMethod = signal<PaymentMethod | null>(null);
 
   ngOnInit() {
     this.api.getSettings().subscribe({ next: settings => {
-      const configured = (settings['WhatsApp'] || '').replace(/\D/g, '');
-      if (configured.length >= 9) this.whatsAppNumber = configured;
+      const allowed: PaymentMethod[] = ['Card', 'Cash', 'WhatsApp'];
+      const configured = (settings['PaymentMethodsEnabled'] || 'Cash,WhatsApp')
+        .split(',').map(value => value.trim()).filter((value): value is PaymentMethod => allowed.includes(value as PaymentMethod));
+      if (configured.length) this.enabledMethods.set(configured);
+      if (this.paymentMethod() && !configured.includes(this.paymentMethod()!)) this.paymentMethod.set(null);
     }, error: () => {} });
     this.api.getDeliveryZones().subscribe({ next: zones => {
       this.zones.set(mergeDeliveryZones(zones));
@@ -341,8 +363,8 @@ export class CartPageComponent implements OnInit {
       this.showError(this.language.t('اختر الإمارة والمنطقة المتاحة وحدد عنوانك على الخريطة.', 'Choose an available emirate and area, then set your address on the map.')); return;
     }
 
-    const whatsappWindow = window.open('about:blank', '_blank');
-    if (!whatsappWindow) { this.showError(this.language.t('اسمح بفتح النوافذ المنبثقة لإكمال الطلب. لم يتم مسح السلة.', 'Allow pop-ups to continue. Your cart has not been cleared.')); return; }
+    const paymentMethod = this.paymentMethod();
+    if (!paymentMethod) { this.showError(this.language.t('اختر طريقة الدفع.', 'Choose a payment method.')); return; }
     this.isSubmitting.set(true);
     this.errorMessage.set('');
     const cartSnapshot = this.cart.items().map(item => ({
@@ -369,34 +391,50 @@ export class CartPageComponent implements OnInit {
       deliveryZoneId: zone?.id,
       deliveryLatitude: this.latitude() ?? undefined,
       deliveryLongitude: this.longitude() ?? undefined,
-      paymentMethod: 'Cash',
+      paymentMethod,
       notes: [this.customerNotes.trim(), ...cartSnapshot.filter(item => item.instructions).map(item => `${item.name}: ${item.instructions}`)].filter(Boolean).join(' | ') || undefined,
-      orderChannel: 'WhatsApp',
+      orderChannel: paymentMethod === 'WhatsApp' ? 'WhatsApp' : 'Website',
       items: cartSnapshot.map(item => ({ productId: item.productId, variantId: item.variantId, quantity: item.quantity, unitPrice: item.unitPrice, addonIds: item.addonIds }))
     }, this.checkoutKey).subscribe({
       next: order => {
-        // The message is built by the server from the saved order, not from the browser's cart.
-        const english = this.language.isEnglish();
-        const fallback = `https://wa.me/${this.whatsAppNumber}?text=${encodeURIComponent(`${english ? 'Order number' : 'رقم الطلب'}: ${order.orderNumber || order.orderId}`)}`;
-        if (order.viewToken) {
-          this.api.getOrderWhatsAppMessage(order.orderId, order.viewToken, english ? 'en' : 'ar').subscribe({
-            next: result => { whatsappWindow.location.href = result.url; },
-            error: () => { whatsappWindow.location.href = fallback; }
-          });
-        } else {
-          whatsappWindow.location.href = fallback;
-        }
+        // The cart is cleared only now that the server has saved the order.
         this.cart.clear();
         this.checkoutKey = '';
         this.isSubmitting.set(false);
-        this.notifications.show(this.language.t(`تم حفظ الطلب رقم ${order.orderNumber || order.orderId} بنجاح.`, `Order ${order.orderNumber || order.orderId} was saved successfully.`), 'success');
+        if (!order.viewToken) {
+          this.notifications.show(this.language.t(`تم حفظ الطلب رقم ${order.orderNumber} بنجاح.`, `Order ${order.orderNumber} was saved successfully.`), 'success');
+          return;
+        }
+        this.recentOrders.add({ orderId: order.orderId, orderNumber: order.orderNumber, token: order.viewToken, createdAt: new Date().toISOString() });
+        // Card (Phase 2.1) will redirect to the provider here when order.nextAction === 'redirect'.
+        this.router.navigate(['/order', order.orderId], { queryParams: { t: order.viewToken } });
       },
       error: (error) => {
-        whatsappWindow.close();
         this.isSubmitting.set(false);
         this.showError(this.language.isEnglish() ? 'The order could not be saved. Your cart is unchanged. Please try again.' : (error?.error?.message || 'تعذر حفظ الطلب على الخادم. بقيت السلة كما هي، حاول مرة أخرى.'));
       }
     });
+  }
+
+  methodIcon(method: PaymentMethod): string { return method === 'Card' ? '💳' : method === 'WhatsApp' ? '💬' : '💵'; }
+
+  methodTitle(method: PaymentMethod): string {
+    if (method === 'Card') return this.language.t('الدفع أونلاين بالبطاقة', 'Pay online by card');
+    if (method === 'WhatsApp') return this.language.t('الدفع عبر واتساب', 'Pay via WhatsApp');
+    return this.deliveryType() === 'pickup' ? this.language.t('الدفع نقداً في الفرع', 'Pay cash at the branch') : this.language.t('الدفع نقداً للمندوب', 'Pay the driver in cash');
+  }
+
+  methodHint(method: PaymentMethod): string {
+    if (method === 'Card') return this.language.t('فيزا وماستركارد وApple Pay عبر صفحة دفع آمنة.', 'Visa, Mastercard and Apple Pay on a secure payment page.');
+    if (method === 'WhatsApp') return this.language.t('أرسل الطلب على واتساب وسيرسل لك المطعم طريقة الدفع. يبدأ التجهيز بعد تأكيد الدفع.', 'Send the order on WhatsApp and the restaurant sends payment details. Preparation starts once payment is confirmed.');
+    return this.deliveryType() === 'pickup' ? this.language.t('ادفع عند استلام طلبك من الفرع.', 'Pay when you collect your order.') : this.language.t('ادفع للمندوب عند وصول الطلب.', 'Pay the driver when your order arrives.');
+  }
+
+  submitLabel(): string {
+    const method = this.paymentMethod();
+    if (method === 'Card') return this.language.t('متابعة إلى الدفع', 'Continue to payment');
+    if (method === 'WhatsApp') return this.language.t('تأكيد الطلب والدفع عبر واتساب', 'Place order and pay via WhatsApp');
+    return this.language.t('تأكيد الطلب', 'Place order');
   }
 
   addonsLabel(item: CartItem): string { return item.selectedAddons.map(addon => `${this.language.isEnglish() ? (addon.nameEn || addon.nameAr) : addon.nameAr} (+${addon.price})`).join(this.language.isEnglish() ? ', ' : '، '); }

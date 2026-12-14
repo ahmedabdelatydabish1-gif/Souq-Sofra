@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Observable, catchError, map, of, shareReplay, startWith, tap, throwError } from 'rxjs';
 import {
+  OrderTracking,
   Category,
   CategoryCreate,
   Product,
@@ -199,6 +200,11 @@ export class ApiService {
 
   getBestSellingProducts(): Observable<Product[]> {
     return this.http.get<Product[]>(`${this.apiUrl}/products/best-selling`);
+  }
+
+  /** Public order status for the customer. `token` is the order's viewToken. */
+  trackOrder(orderId: number, token: string): Observable<OrderTracking> {
+    return this.http.get<OrderTracking>(`${this.apiUrl}/orders/${orderId}/track`, { params: new HttpParams().set('token', token) });
   }
 
   /** Server-built WhatsApp message for a saved order. `token` is the order's viewToken. */

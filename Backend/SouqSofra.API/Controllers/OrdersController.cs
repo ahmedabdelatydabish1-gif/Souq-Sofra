@@ -393,6 +393,58 @@ namespace SouqSofra.API.Controllers
             return Ok(new { phone, message, url = $"https://wa.me/{phone}?text={Uri.EscapeDataString(message)}" });
         }
 
+        /// <summary>
+        /// Public order status page data. Requires the order's secret view token.
+        /// Exposes only what the customer already knows plus status; no staff names or internal notes.
+        /// </summary>
+        [HttpGet("{orderId:int}/track")]
+        [EnableRateLimiting("pageviews")]
+        public async Task<IActionResult> Track(int orderId, [FromQuery] string? token)
+        {
+            var order = await _context.Orders.AsNoTracking().AsSplitQuery()
+                .Include(o => o.Items).ThenInclude(item => item.Addons)
+                .FirstOrDefaultAsync(o => o.OrderId == orderId);
+            if (order == null || !TokenMatches(order.ViewToken, token))
+                return NotFound(new { message = "الطلب غير موجود." });
+
+            var timeline = await _context.PaymentEvents.AsNoTracking()
+                .Where(e => e.OrderId == orderId && e.FromStatus != e.ToStatus)
+                .OrderBy(e => e.CreatedAt)
+                .Select(e => new { status = e.ToStatus, at = e.CreatedAt })
+                .ToListAsync();
+            var utcTimeline = timeline.Select(e => new { e.status, at = Utc(e.at) });
+
+            return Ok(new
+            {
+                order.OrderId,
+                order.OrderNumber,
+                CreatedAt = Utc(order.CreatedAt),
+                order.OrderStatus,
+                order.PaymentMethod,
+                order.PaymentStatus,
+                PaymentExpiresAt = Utc(order.PaymentExpiresAt),
+                order.CashCollectionPoint,
+                order.DeliveryAddress,
+                order.SubTotal,
+                order.DeliveryFee,
+                order.VatAmount,
+                order.TotalAmount,
+                order.AmountPaid,
+                order.AmountRefunded,
+                items = order.Items.Select(i => new
+                {
+                    i.ProductNameAr, i.ProductNameEn, i.VariantNameAr, i.VariantNameEn, i.Quantity, i.TotalPrice,
+                    addons = i.Addons.Select(a => new { a.NameAr, a.NameEn, a.Price })
+                }),
+                paymentTimeline = utcTimeline,
+                serverTime = DateTime.UtcNow
+            });
+        }
+
+        /// <summary>Database dates are stored in UTC but read back without a kind; mark them so JSON ends in "Z".</summary>
+        private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        private static DateTime? Utc(DateTime? value) => value.HasValue ? Utc(value.Value) : null;
+
         /// <summary>Used only when the WhatsApp site setting is empty.</summary>
         private const string DefaultWhatsAppNumber = "201001415548";
 
@@ -410,7 +462,7 @@ namespace SouqSofra.API.Controllers
             vatAmount = order.VatAmount,
             paymentMethod = order.PaymentMethod,
             paymentStatus = order.PaymentStatus,
-            paymentExpiresAt = order.PaymentExpiresAt,
+            paymentExpiresAt = Utc(order.PaymentExpiresAt),
             cashCollectionPoint = order.CashCollectionPoint,
             nextAction = order.PaymentMethod switch
             {

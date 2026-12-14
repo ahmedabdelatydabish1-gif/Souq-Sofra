@@ -14,6 +14,9 @@ export const routes: Routes = [
   { path: 'policies/terms', data: { policy: 'terms' }, loadComponent: () => import('./features/public/pages/policies/policy-page.component').then(m => m.PolicyPageComponent) },
   { path: 'policies/privacy', data: { policy: 'privacy' }, loadComponent: () => import('./features/public/pages/policies/policy-page.component').then(m => m.PolicyPageComponent) },
   { path: 'policies', redirectTo: 'policies/terms', pathMatch: 'full' },
+  { path: 'order/:id', loadComponent: () => import('./features/public/pages/order-status/order-status.component').then(m => m.OrderStatusComponent) },
+  { path: 'payment/success', loadComponent: () => import('./features/public/pages/payment-return/payment-return.component').then(m => m.PaymentReturnComponent) },
+  { path: 'payment/cancel', loadComponent: () => import('./features/public/pages/payment-return/payment-return.component').then(m => m.PaymentReturnComponent) },
 
   // Admin routes remain protected; their screen code is fetched only after navigation.
   { path: 'admin/login', loadComponent: () => import('./features/admin/pages/login/admin-login.component').then(m => m.AdminLoginComponent) },
