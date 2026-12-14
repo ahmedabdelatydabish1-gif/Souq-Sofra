@@ -180,6 +180,8 @@ export interface AdminOrder {
   amountPaid?: number;
   amountRefunded?: number;
   paymentExpiresAt?: string | null;
+  cashCollectionPoint?: 'Branch' | 'Driver' | string | null;
+  paymentReference?: string | null;
 }
 
 export interface Branch {

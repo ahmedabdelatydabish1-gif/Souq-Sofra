@@ -82,7 +82,13 @@ namespace SouqSofra.API.Controllers
                     o.PaymentStatus,
                     o.AmountPaid,
                     o.AmountRefunded,
-                    o.PaymentExpiresAt
+                    o.PaymentExpiresAt,
+                    o.CashCollectionPoint,
+                    _context.PaymentTransactions
+                        .Where(t => t.OrderId == o.OrderId && t.Type == PaymentTransactionTypes.Charge && t.Status == PaymentTransactionStatuses.Succeeded)
+                        .OrderByDescending(t => t.CreatedAt)
+                        .Select(t => t.ProviderReference)
+                        .FirstOrDefault()
                 ))
                 .ToListAsync();
 
@@ -109,7 +115,13 @@ namespace SouqSofra.API.Controllers
                 o.PaymentStatus,
                 o.AmountPaid,
                 o.AmountRefunded,
-                o.PaymentExpiresAt
+                o.PaymentExpiresAt,
+                o.CashCollectionPoint,
+                await _context.PaymentTransactions
+                    .Where(t => t.OrderId == o.OrderId && t.Type == PaymentTransactionTypes.Charge && t.Status == PaymentTransactionStatuses.Succeeded)
+                    .OrderByDescending(t => t.CreatedAt)
+                    .Select(t => t.ProviderReference)
+                    .FirstOrDefaultAsync()
             );
 
             return Ok(dto);

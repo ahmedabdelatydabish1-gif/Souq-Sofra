@@ -223,6 +223,7 @@ export class ApiService {
   retryPayment(orderId: number): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/retry`, {}); }
   extendPayment(orderId: number, minutes = 30): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/extend`, { minutes }); }
   refundPayment(orderId: number, amount: number, reason: string, reference?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/refund`, { amount, reason, reference }); }
+  getDailyPaymentsReport(date?: string): Observable<any> { return this.http.get(`${this.apiUrl}/admin/payments/reports/daily`, { params: date ? new HttpParams().set('date', date) : undefined }); }
   getCashReport(date?: string): Observable<any> { return this.http.get(`${this.apiUrl}/admin/payments/reports/cash`, { params: date ? new HttpParams().set('date', date) : undefined }); }
 
   /** `idempotencyKey` stops a double submission creating two orders; reuse it when retrying the same checkout. */

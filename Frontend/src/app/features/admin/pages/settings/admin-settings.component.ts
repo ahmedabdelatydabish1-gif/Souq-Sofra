@@ -54,6 +54,37 @@ type HeroSlide = { image: string; title: string; titleEn: string; subtitle: stri
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
 
+          <!-- Payment settings -->
+          <div class="bg-white p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-xs space-y-5 lg:col-span-2">
+            <div class="border-b border-gray-100 pb-4">
+              <h2 class="text-base font-bold font-baloo text-gray-800">{{ language.t('إعدادات الدفع', 'Payment settings') }}</h2>
+              <p class="mt-1 text-[11px] text-gray-500">{{ language.t('طرق الدفع المتاحة للعملاء ومهلة الدفع وحد الطلب النقدي.', 'Which payment methods customers see, payment time limits, and the cash order limit.') }}</p>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-3">
+              @for (m of paymentMethodOptions; track m.key) {
+                <label class="flex items-start gap-3 rounded-2xl border p-4 text-xs" [class.border-primary]="isPaymentMethodEnabled(m.key)" [class.bg-orange-50]="isPaymentMethodEnabled(m.key)" [class.border-gray-200]="!isPaymentMethodEnabled(m.key)" [class.opacity-60]="m.key === 'Card'">
+                  <input type="checkbox" class="mt-0.5 h-4 w-4 accent-orange-600" [checked]="isPaymentMethodEnabled(m.key)" [disabled]="m.key === 'Card' && !isPaymentMethodEnabled('Card')" (change)="togglePaymentMethod(m.key, $any($event.target).checked)">
+                  <span><b class="block text-sm text-gray-800">{{ language.t(m.ar, m.en) }}</b><span class="text-gray-500">{{ language.t(m.noteAr, m.noteEn) }}</span></span>
+                </label>
+              }
+            </div>
+            @if (!enabledPaymentMethods().length) {
+              <p class="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{{ language.t('يجب تفعيل طريقة دفع واحدة على الأقل.', 'Turn on at least one payment method.') }}</p>
+            }
+            <div class="grid gap-4 text-xs sm:grid-cols-3">
+              <label class="block font-bold text-gray-700">{{ language.t('مهلة دفع واتساب (دقيقة)', 'WhatsApp payment time limit (minutes)') }}
+                <input type="number" min="5" max="1440" [(ngModel)]="settings['WhatsAppPaymentTimeoutMinutes']" name="whatsAppTimeout" placeholder="60" dir="ltr" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-gray-200 font-normal focus:outline-none focus:border-primary">
+              </label>
+              <label class="block font-bold text-gray-700">{{ language.t('مهلة دفع البطاقة (دقيقة)', 'Card payment time limit (minutes)') }}
+                <input type="number" min="5" max="1440" [(ngModel)]="settings['CardPaymentTimeoutMinutes']" name="cardTimeout" placeholder="30" dir="ltr" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-gray-200 font-normal focus:outline-none focus:border-primary">
+              </label>
+              <label class="block font-bold text-gray-700">{{ language.t('الحد الأقصى للطلب النقدي (درهم)', 'Maximum cash order (AED)') }}
+                <input type="number" min="0" step="0.01" [(ngModel)]="settings['CashMaxOrderAmount']" name="cashMax" [placeholder]="language.t('بدون حد', 'No limit')" dir="ltr" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-gray-200 font-normal focus:outline-none focus:border-primary">
+              </label>
+            </div>
+            <p class="text-[11px] text-gray-500">{{ language.t('رقم واتساب الطلبات هو رقم الواتساب في إعدادات الواجهة أدناه. اترك حد النقد فارغًا لإلغائه.', 'WhatsApp orders go to the WhatsApp number in the storefront settings below. Leave the cash maximum empty for no limit.') }}</p>
+          </div>
+
           <!-- General Store Configuration -->
           <div class="bg-white p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-xs space-y-6">
             <div class="border-b border-gray-100 pb-4">
@@ -723,13 +754,35 @@ export class AdminSettingsComponent implements OnInit {
     });
   }
 
+  readonly paymentMethodOptions = [
+    { key: 'Cash', ar: 'نقدًا', en: 'Cash', noteAr: 'في الفرع عند الاستلام أو للسائق عند التوصيل.', noteEn: 'At the branch for pickup, or to the driver on delivery.' },
+    { key: 'WhatsApp', ar: 'واتساب', en: 'WhatsApp', noteAr: 'يرسل العميل الطلب ويؤكد الموظف الدفع يدويًا.', noteEn: 'The customer sends the order; staff confirm payment by hand.' },
+    { key: 'Card', ar: 'بطاقة', en: 'Card', noteAr: 'يتطلب ربط مزود الدفع أولًا.', noteEn: 'Needs a payment provider to be connected first.' }
+  ];
+
+  enabledPaymentMethods(): string[] {
+    const value = this.settings['PaymentMethodsEnabled'] ?? 'Cash,WhatsApp';
+    return value.split(',').map(m => m.trim()).filter(Boolean);
+  }
+
+  isPaymentMethodEnabled(method: string): boolean { return this.enabledPaymentMethods().includes(method); }
+
+  togglePaymentMethod(method: string, enabled: boolean) {
+    const current = this.enabledPaymentMethods().filter(m => m !== method);
+    this.settings['PaymentMethodsEnabled'] = (enabled ? [...current, method] : current).join(',');
+  }
+
   saveSettings() {
+    if (!this.enabledPaymentMethods().length) {
+      this.showFeedback(this.language.t('يجب تفعيل طريقة دفع واحدة على الأقل.', 'Turn on at least one payment method.'), 'error');
+      return;
+    }
     this.isSaving.set(true);
 
     this.syncHeroSlidesToSettings();
     const settingsToSave = Object.fromEntries(
       Object.entries(this.settings).filter(([key, value]) => key !== 'DeliveryFee' && key !== 'DeliveryZones' && !key.startsWith('DeliveryZonesChunk') && value !== undefined)
-        .map(([key, value]) => [key, String(value)])
+        .map(([key, value]) => [key, value === null ? "" : String(value)])
     );
 
     this.api.updateSettings(settingsToSave).subscribe({

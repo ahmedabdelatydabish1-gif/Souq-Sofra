@@ -86,15 +86,15 @@ Tracks [PAYMENT_PLAN.md](PAYMENT_PLAN.md). Tick each item when it is done.
 - [x] Arabic and English text for every new label
 
 ## Phase 4: Admin dashboard
-- [ ] Payment-method and payment-status badges on order lists
-- [ ] Filters for payment method and payment status
-- [ ] "Needs action" tab
-- [ ] Payment panel in order details: transactions and event timeline
-- [ ] Buttons: Confirm, Reject, Collect cash, Extend time, Refund, Retry card link
-- [ ] Permissions: `payments.view`, `payments.confirm`, `payments.refund`, `payments.reports`
-- [ ] Daily payments report by method
-- [ ] Payment columns in the Excel export
-- [ ] Settings page: methods on/off, WhatsApp number, timeouts, cash maximum
+- [x] Payment-method and payment-status badges on order lists
+- [x] Filters for payment method and payment status
+- [x] "Needs action" tab (Orders page) and the Payments page queues, with the WhatsApp countdown
+- [x] Payment panel in order details: transactions and event timeline
+- [x] Buttons: Confirm, Reject, Collect cash, Extend time, Refund, Retry card link (the card link itself comes with Phase 2.1)
+- [x] Permissions: `payments.view`, `payments.confirm`, `payments.refund`, `payments.reports`
+- [x] Daily payments report by method (`GET /api/admin/payments/reports/daily`), with cash reconciliation
+- [x] Payment columns in the Excel export
+- [x] Settings page: methods on/off, WhatsApp number, timeouts, cash maximum (Card stays off until a provider is connected)
 
 ## Phase 5: Receipts and notifications
 - [ ] VAT tax invoice for each Paid order

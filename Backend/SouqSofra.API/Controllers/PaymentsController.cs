@@ -220,6 +220,64 @@ namespace SouqSofra.API.Controllers
             });
         }
 
+        /// <summary>
+        /// Daily payments summary (UAE time): money in and out per method, refunds,
+        /// and orders that expired or failed that day.
+        /// </summary>
+        [Authorize(Policy = "Permission:payments.reports")]
+        [HttpGet("reports/daily")]
+        public async Task<IActionResult> DailyReport([FromQuery] DateOnly? date)
+        {
+            var day = date ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(4));
+            var fromUtc = day.ToDateTime(TimeOnly.MinValue).AddHours(-4);
+            var toUtc = fromUtc.AddDays(1);
+
+            var transactions = await _context.PaymentTransactions.AsNoTracking()
+                .Where(t => t.Status == PaymentTransactionStatuses.Succeeded && t.CreatedAt >= fromUtc && t.CreatedAt < toUtc)
+                .Select(t => new { t.Method, t.Type, t.Amount })
+                .ToListAsync();
+
+            var byMethod = PaymentMethods.All.Select(method =>
+            {
+                var rows = transactions.Where(t => t.Method == method).ToList();
+                var charges = rows.Where(t => t.Type == PaymentTransactionTypes.Charge).ToList();
+                var refunds = rows.Where(t => t.Type == PaymentTransactionTypes.Refund).ToList();
+                return new
+                {
+                    method,
+                    payments = charges.Count,
+                    collected = charges.Sum(t => t.Amount),
+                    refunds = refunds.Count,
+                    refunded = refunds.Sum(t => t.Amount),
+                    net = charges.Sum(t => t.Amount) - refunds.Sum(t => t.Amount)
+                };
+            }).ToList();
+
+            var ordersOfDay = _context.Orders.AsNoTracking().Where(o => o.CreatedAt >= fromUtc && o.CreatedAt < toUtc);
+            var statusCounts = await ordersOfDay
+                .GroupBy(o => new { o.PaymentMethod, o.PaymentStatus })
+                .Select(g => new { method = g.Key.PaymentMethod, status = g.Key.PaymentStatus, orders = g.Count(), amount = g.Sum(o => o.TotalAmount) })
+                .ToListAsync();
+
+            var problems = await ordersOfDay
+                .Where(o => o.PaymentStatus == PaymentStatuses.Expired || o.PaymentStatus == PaymentStatuses.Failed)
+                .OrderByDescending(o => o.CreatedAt)
+                .Take(100)
+                .Select(o => new { o.OrderId, o.OrderNumber, o.CustomerName, o.CustomerPhone, o.TotalAmount, o.PaymentMethod, o.PaymentStatus, o.CreatedAt })
+                .ToListAsync();
+
+            return Ok(new
+            {
+                date = day,
+                collected = byMethod.Sum(m => m.collected),
+                refunded = byMethod.Sum(m => m.refunded),
+                net = byMethod.Sum(m => m.net),
+                byMethod,
+                statusCounts,
+                problems
+            });
+        }
+
         // ---------- Helpers ----------
 
         private Task<Order?> LoadAsync(int orderId) => _context.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.OrderId == orderId);

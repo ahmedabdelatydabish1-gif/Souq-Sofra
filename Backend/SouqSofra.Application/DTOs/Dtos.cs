@@ -117,7 +117,9 @@ namespace SouqSofra.Application.DTOs
         string PaymentStatus = "Pending",
         decimal AmountPaid = 0,
         decimal AmountRefunded = 0,
-        DateTime? PaymentExpiresAt = null
+        DateTime? PaymentExpiresAt = null,
+        string? CashCollectionPoint = null,
+        string? PaymentReference = null
     );
 
     public record OrderItemCreateDto(

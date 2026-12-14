@@ -1,4 +1,5 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { paymentMethodLabel, paymentStatusLabel } from '../../shared/payment-labels';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { forkJoin, of } from 'rxjs';
@@ -148,7 +149,7 @@ export class AdminExportComponent implements OnInit {
     const t = (a: string, e: string) => this.language.t(a, e);
     if (entity === 'products') return [t('رقم المنتج','Product ID'),t('اسم المنتج','Product name'),t('الوصف','Description'),t('القسم','Category'),t('السعر الأساسي','Base price'),t('سعر العرض','Sale price'),t('التوفر','Availability'),t('مميز','Featured'),t('أفضل مبيعاً','Best seller'),t('المبيعات المكتملة','Completed sales'),t('التقييم','Rating'),t('عدد التقييمات','Reviews'),t('الصورة','Image URL'),t('الخيارات','Variants'),t('الإضافات','Add-ons')];
     if (entity === 'categories') return [t('رقم القسم','Category ID'),t('اسم القسم','Category name'),t('الرابط المختصر','Slug'),t('ترتيب العرض','Display order'),t('عدد المنتجات','Products'),t('الحالة','Status'),t('الأيقونة','Icon URL'),t('صورة القسم','Category image URL')];
-    return [t('رقم الطلب','Order number'),t('تاريخ الطلب','Created at'),t('العميل','Customer'),t('الهاتف','Phone'),t('البريد الإلكتروني','Email'),t('الحالة','Status'),t('القناة','Channel'),t('الفرع','Branch ID'),t('عنوان التوصيل','Delivery address'),t('الأصناف','Items'),t('المجموع','Subtotal'),t('رسوم التوصيل','Delivery fee'),t('الإجمالي','Total'),t('طريقة الدفع','Payment'),t('ملاحظات','Notes')];
+    return [t('رقم الطلب','Order number'),t('تاريخ الطلب','Created at'),t('العميل','Customer'),t('الهاتف','Phone'),t('البريد الإلكتروني','Email'),t('الحالة','Status'),t('القناة','Channel'),t('الفرع','Branch ID'),t('عنوان التوصيل','Delivery address'),t('الأصناف','Items'),t('المجموع','Subtotal'),t('رسوم التوصيل','Delivery fee'),t('الإجمالي','Total'),t('طريقة الدفع','Payment method'),t('حالة الدفع','Payment status'),t('المبلغ المدفوع','Amount paid'),t('المبلغ المسترد','Amount refunded'),t('مرجع الدفع','Payment reference'),t('ملاحظات','Notes')];
   }
   private rowsFor(entity: ExportEntity, values: Product[] | Category[] | AdminOrder[]): Row[] {
     const t = (a: string, e: string) => this.language.t(a, e), productCats = new Map(this.categories().map(c => [c.categoryId, this.categoryName(c)])), counts = new Map<number, number>();
@@ -175,7 +176,11 @@ export class AdminExportComponent implements OnInit {
       [t('المجموع','Subtotal')]:o.subTotal,
       [t('رسوم التوصيل','Delivery fee')]:o.deliveryFee,
       [t('الإجمالي','Total')]:o.totalAmount,
-      [t('طريقة الدفع','Payment')]:o.paymentMethod==='CashOnDelivery'?t('الدفع عند الاستلام','Cash on delivery'):o.paymentMethod,
+      [t('طريقة الدفع','Payment method')]:paymentMethodLabel(this.language,o.paymentMethod),
+      [t('حالة الدفع','Payment status')]:paymentStatusLabel(this.language,o.paymentStatus),
+      [t('المبلغ المدفوع','Amount paid')]:o.amountPaid??0,
+      [t('المبلغ المسترد','Amount refunded')]:o.amountRefunded??0,
+      [t('مرجع الدفع','Payment reference')]:o.paymentReference||'',
       [t('ملاحظات','Notes')]:o.notes||''
     }));
   }

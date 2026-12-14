@@ -8,11 +8,13 @@ import { AdminOrder, OrderItemAddon } from '../../../../core/models/models';
 import { AuthService } from '../../../../core/services/auth.service';
 import { AdminSidebarComponent } from '../../components/admin-sidebar/admin-sidebar.component';
 import { NotificationService } from '../../../../core/services/notification.service';
+import { PaymentPanelComponent } from '../../shared/payment-panel.component';
+import { PAYMENT_METHOD_OPTIONS, PAYMENT_STATUS_OPTIONS, needsPaymentAction, normalizeMethod, paymentMethodClass, paymentMethodLabel, paymentStatusClass, paymentStatusLabel } from '../../shared/payment-labels';
 
 @Component({
   selector: 'app-admin-orders',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule, AdminSidebarComponent],
+  imports: [CommonModule, FormsModule, RouterModule, AdminSidebarComponent, PaymentPanelComponent],
   template: `
     <div class="admin-shell min-h-screen bg-gray-50 flex font-cairo" [attr.dir]="language.isEnglish() ? 'ltr' : 'rtl'">
 
@@ -80,9 +82,24 @@ import { NotificationService } from '../../../../core/services/notification.serv
               class="px-3.5 py-2 rounded-xl text-xs transition-all shrink-0">
               {{ language.t('تم التسليم', 'Delivered') }} ({{ countStatus('Completed') }})
             </button>
+            <button
+              (click)="selectedStatus.set('NEEDS_ACTION')"
+              [class]="selectedStatus() === 'NEEDS_ACTION' ? 'bg-rose-600 text-white font-bold' : 'bg-rose-50 text-rose-700 hover:bg-rose-100'"
+              class="px-3.5 py-2 rounded-xl text-xs transition-all shrink-0">
+              ⚠ {{ language.t('يحتاج إجراء', 'Needs action') }} ({{ needsActionCount() }})
+            </button>
           </div>
 
-          <!-- Search Input -->
+          <!-- Payment filters & search -->
+          <div class="flex w-full flex-col gap-2 sm:flex-row md:w-auto">
+          <select [ngModel]="paymentMethodFilter()" (ngModelChange)="paymentMethodFilter.set($event)" [attr.aria-label]="language.t('طريقة الدفع', 'Payment method')" class="text-xs px-3 py-2.5 rounded-xl border border-gray-200 bg-white focus:outline-none focus:border-primary">
+            <option value="">{{ language.t('كل طرق الدفع', 'All payment methods') }}</option>
+            @for (m of methodOptions; track m) { <option [value]="m">{{ methodLabel(m) }}</option> }
+          </select>
+          <select [ngModel]="paymentStatusFilter()" (ngModelChange)="paymentStatusFilter.set($event)" [attr.aria-label]="language.t('حالة الدفع', 'Payment status')" class="text-xs px-3 py-2.5 rounded-xl border border-gray-200 bg-white focus:outline-none focus:border-primary">
+            <option value="">{{ language.t('كل حالات الدفع', 'All payment statuses') }}</option>
+            @for (st of statusOptions; track st) { <option [value]="st">{{ paymentStatusText(st) }}</option> }
+          </select>
           <div class="w-full md:w-72">
             <input
               type="text"
@@ -90,6 +107,7 @@ import { NotificationService } from '../../../../core/services/notification.serv
               (ngModelChange)="searchQuery.set($event)"
               [placeholder]="language.t('ابحث برقم الطلب، اسم العميل، الهاتف...', 'Search order number, customer, or phone...')"
               class="w-full text-xs px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+          </div>
           </div>
         </div>
 
@@ -129,9 +147,11 @@ import { NotificationService } from '../../../../core/services/notification.serv
                       {{ order.totalAmount }} {{ language.isEnglish() ? 'AED' : 'درهم' }}
                     </td>
                     <td class="p-4">
-                      <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-gray-100 text-gray-700">
-                        {{ language.t(order.paymentMethod === 'CashOnDelivery' ? 'دفع عند الاستلام' : 'بطاقة ائتمان', order.paymentMethod === 'CashOnDelivery' ? 'Cash on delivery' : 'Credit card') }}
-                      </span>
+                      <div class="flex flex-col items-start gap-1">
+                        <span [class]="methodClass(order.paymentMethod)" class="text-[10px] font-bold px-2 py-0.5 rounded-md">{{ methodLabel(order.paymentMethod) }}</span>
+                        <span [class]="paymentStatusCss(order.paymentStatus)" class="text-[10px] font-bold px-2 py-0.5 rounded-md">{{ paymentStatusText(order.paymentStatus) }}</span>
+                        @if (needsAction(order)) { <span class="text-[10px] font-bold text-rose-600">⚠ {{ language.t('يحتاج إجراء', 'Needs action') }}</span> }
+                      </div>
                     </td>
                     <td class="p-4">
                       <span [class]="getStatusClass(order.orderStatus)" class="text-[11px] px-2.5 py-1 rounded-full font-bold">
@@ -233,6 +253,8 @@ import { NotificationService } from '../../../../core/services/notification.serv
               </div>
             </div>
 
+            <app-payment-panel [orderId]="selectedOrder()!.orderId" (changed)="applyPaymentChange($event)" />
+
             <!-- Cost Breakdown -->
             <div class="p-4 rounded-2xl bg-primary/5 space-y-2 text-xs">
               <div class="flex justify-between text-gray-600">
@@ -286,15 +308,27 @@ export class AdminOrdersComponent implements OnInit {
   feedbackType = signal<'success' | 'error'>('success');
 
   selectedOrder = signal<AdminOrder | null>(null);
+  paymentMethodFilter = signal('');
+  paymentStatusFilter = signal('');
+  readonly methodOptions = PAYMENT_METHOD_OPTIONS;
+  readonly statusOptions = PAYMENT_STATUS_OPTIONS;
+
+  needsActionCount = computed(() => this.orders().filter(o => needsPaymentAction(o)).length);
 
   filteredOrders = computed(() => {
     let list = this.orders();
     const st = this.selectedStatus();
     const q = this.searchQuery().trim().toLowerCase();
 
-    if (st !== 'ALL') {
+    if (st === 'NEEDS_ACTION') {
+      list = list.filter(o => needsPaymentAction(o));
+    } else if (st !== 'ALL') {
       list = list.filter(o => o.orderStatus === st);
     }
+    const method = this.paymentMethodFilter();
+    if (method) list = list.filter(o => normalizeMethod(o.paymentMethod) === method);
+    const paymentStatus = this.paymentStatusFilter();
+    if (paymentStatus) list = list.filter(o => o.paymentStatus === paymentStatus);
 
     if (q) {
       list = list.filter(o =>
@@ -323,6 +357,21 @@ export class AdminOrdersComponent implements OnInit {
         this.showFeedback(this.language.t('تعذر تحميل الطلبات من الخادم.', 'Could not load orders from the server.'), 'error');
       }
     });
+  }
+
+  needsAction(order: AdminOrder) { return needsPaymentAction(order); }
+  methodLabel(method?: string | null) { return paymentMethodLabel(this.language, method); }
+  methodClass(method?: string | null) { return paymentMethodClass(method); }
+  paymentStatusText(status?: string | null) { return paymentStatusLabel(this.language, status); }
+  paymentStatusCss(status?: string | null) { return paymentStatusClass(status); }
+
+  applyPaymentChange(change: { orderId: number; paymentStatus: string; orderStatus: string; amountPaid: number; amountRefunded: number; paymentExpiresAt?: string | null }) {
+    const patch = (o: AdminOrder): AdminOrder => o.orderId === change.orderId
+      ? { ...o, paymentStatus: change.paymentStatus, orderStatus: change.orderStatus, amountPaid: change.amountPaid, amountRefunded: change.amountRefunded, paymentExpiresAt: change.paymentExpiresAt }
+      : o;
+    this.orders.update(list => list.map(patch));
+    const selected = this.selectedOrder();
+    if (selected) this.selectedOrder.set(patch(selected));
   }
 
   countStatus(status: string): number {
@@ -395,6 +444,7 @@ export class AdminOrdersComponent implements OnInit {
       case 'Preparing': return this.language.t('قيد التجهيز', 'Preparing');
       case 'OutForDelivery': return this.language.t('جاري التوصيل', 'Out for delivery');
       case 'Completed': return this.language.t('تم التسليم', 'Delivered');
+      case 'Cancelled': return this.language.t('ملغي', 'Cancelled');
       default: return status;
     }
   }
