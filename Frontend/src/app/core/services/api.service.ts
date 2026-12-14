@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Observable, catchError, map, of, shareReplay, startWith, tap, throwError } from 'rxjs';
 import {
   Category,
@@ -36,6 +36,13 @@ export interface OrderCreateResponse {
   orderId: number;
   orderNumber: string;
   total: number;
+  vatAmount?: number;
+  paymentMethod?: 'Card' | 'Cash' | 'WhatsApp';
+  paymentStatus?: string;
+  paymentExpiresAt?: string | null;
+  cashCollectionPoint?: 'Branch' | 'Driver' | null;
+  nextAction?: 'redirect' | 'whatsapp' | 'none';
+  viewToken?: string;
   message?: string;
 }
 
@@ -194,9 +201,28 @@ export class ApiService {
     return this.http.get<Product[]>(`${this.apiUrl}/products/best-selling`);
   }
 
-  createOrder(order: OrderCreate): Observable<OrderCreateResponse> {
-    const endpoint = order.orderChannel === 'WhatsApp' ? `${this.apiUrl}/orders/whatsapp` : `${this.apiUrl}/orders`;
-    return this.http.post<OrderCreateResponse>(endpoint, order);
+  /** Server-built WhatsApp message for a saved order. `token` is the order's viewToken. */
+  getOrderWhatsAppMessage(orderId: number, token: string, lang: 'ar' | 'en'): Observable<{ phone: string; message: string; url: string }> {
+    const params = new HttpParams().set('token', token).set('lang', lang);
+    return this.http.get<{ phone: string; message: string; url: string }>(`${this.apiUrl}/orders/${orderId}/whatsapp`, { params });
+  }
+
+  // ---- Staff payment actions (api/admin/payments) ----
+  getOrderPayment(orderId: number): Observable<any> { return this.http.get(`${this.apiUrl}/admin/payments/${orderId}`); }
+  getPaymentQueue(queue: 'whatsapp-awaiting' | 'cash-uncollected' | 'completed-unpaid' | 'failed'): Observable<any[]> { return this.http.get<any[]>(`${this.apiUrl}/admin/payments/queue/${queue}`); }
+  collectCash(orderId: number, amountReceived: number, notes?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/cash/collect`, { amountReceived, notes }); }
+  markCashNoShow(orderId: number, reason?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/cash/no-show`, { reason }); }
+  confirmManualPayment(orderId: number, reference: string, amount: number, notes?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/manual/confirm`, { reference, amount, notes }); }
+  rejectManualPayment(orderId: number, reason: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/manual/reject`, { reason }); }
+  retryPayment(orderId: number): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/retry`, {}); }
+  extendPayment(orderId: number, minutes = 30): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/extend`, { minutes }); }
+  refundPayment(orderId: number, amount: number, reason: string, reference?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/refund`, { amount, reason, reference }); }
+  getCashReport(date?: string): Observable<any> { return this.http.get(`${this.apiUrl}/admin/payments/reports/cash`, { params: date ? new HttpParams().set('date', date) : undefined }); }
+
+  /** `idempotencyKey` stops a double submission creating two orders; reuse it when retrying the same checkout. */
+  createOrder(order: OrderCreate, idempotencyKey?: string): Observable<OrderCreateResponse> {
+    const headers = idempotencyKey ? new HttpHeaders({ 'Idempotency-Key': idempotencyKey }) : undefined;
+    return this.http.post<OrderCreateResponse>(`${this.apiUrl}/orders`, order, { headers });
   }
 
   getBranches(): Observable<Branch[]> {

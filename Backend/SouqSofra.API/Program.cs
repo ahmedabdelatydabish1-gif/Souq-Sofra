@@ -11,6 +11,8 @@ using SouqSofra.API.Middleware;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
+using SouqSofra.API.Services;
+using SouqSofra.Infrastructure.Payments;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -123,8 +125,25 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
+// Payments (docs/PAYMENT_PLAN.md)
+builder.Services.AddScoped<IPaymentMethodHandler, CashPaymentHandler>();
+builder.Services.AddScoped<IPaymentMethodHandler, WhatsAppPaymentHandler>();
+builder.Services.AddScoped<IPaymentMethodHandler, CardPaymentHandler>();
+builder.Services.AddScoped<IPaymentService, PaymentService>();
+builder.Services.AddHostedService<PaymentExpiryJob>();
+
 builder.Services.AddRateLimiter(options =>
 {
+    // Public order submission: 5 orders per 10 minutes per IP address.
+    options.AddPolicy("orders", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(10),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        }));
     options.AddPolicy("pageviews", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions

@@ -1,5 +1,7 @@
 # Payments Implementation Plan — Card, Cash, WhatsApp
 
+Progress is tracked in [PAYMENT_CHECKLIST.md](PAYMENT_CHECKLIST.md).
+
 Every payment method supports three abilities: **pay**, **pending handling**, and **refund**. All three methods share one payment model and one set of statuses. They differ only in **who** confirms each step: the card provider's server for card payments, or a staff member for cash and WhatsApp.
 
 ---

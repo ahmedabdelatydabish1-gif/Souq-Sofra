@@ -176,6 +176,10 @@ export interface AdminOrder {
   createdAt: string;
   items: OrderItem[];
   orderChannel: 'Website' | 'WhatsApp' | string;
+  paymentStatus?: 'Pending' | 'AwaitingPayment' | 'Paid' | 'Failed' | 'Expired' | 'Cancelled' | 'PartiallyRefunded' | 'Refunded' | string;
+  amountPaid?: number;
+  amountRefunded?: number;
+  paymentExpiresAt?: string | null;
 }
 
 export interface Branch {
@@ -201,6 +205,13 @@ export interface SiteSettings {
   MinOrderAmount?: string;
   WorkingHours?: string;
   VATPercentage?: string;
+  LegalBusinessName?: string;
+  LegalBusinessNameEn?: string;
+  TradeLicenseNumber?: string;
+  VatTrn?: string;
+  SupportEmail?: string;
+  SupportPhone?: string;
+  PoliciesLastUpdated?: string;
   [key: string]: string | undefined;
 }
 

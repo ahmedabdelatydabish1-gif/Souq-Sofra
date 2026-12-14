@@ -336,8 +336,12 @@ export class AdminOrdersComponent implements OnInit {
         this.orders.set(updated);
         this.showFeedback(this.language.t(`تم تحديث حالة الطلب (${order.orderNumber}) إلى "${this.getStatusLabel(newStatus)}".`, `Order ${order.orderNumber} updated to “${this.getStatusLabel(newStatus)}”.`), 'success');
       },
-      error: () => {
-        this.showFeedback(this.language.t('فشل تحديث حالة الطلب.', 'Could not update the order status.'), 'error');
+      error: (error) => {
+        if (error?.status === 409 && error?.error?.paymentStatus) {
+          this.showFeedback(this.language.t('لا يمكن تجهيز الطلب قبل تأكيد الدفع.', 'This order cannot be prepared until its payment is confirmed.'), 'error');
+          return;
+        }
+        this.showFeedback(this.language.isEnglish() ? 'Could not update the order status.' : (error?.error?.message || 'فشل تحديث حالة الطلب.'), 'error');
       }
     });
   }

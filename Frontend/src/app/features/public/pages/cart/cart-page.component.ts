@@ -192,6 +192,12 @@ import { NotificationService } from '../../../../core/services/notification.serv
                     <button type="button" (click)="buyNow()" [disabled]="isSubmitting()" class="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#16834b] px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-900/15 transition hover:-translate-y-0.5 hover:bg-[#116b3d] active:translate-y-0 disabled:cursor-wait disabled:opacity-50">
                       <span aria-hidden="true">☘</span>{{ isSubmitting() ? language.t('جارٍ تجهيز الطلب…', 'Preparing your order…') : language.t('تأكيد الطلب عبر واتساب', 'Confirm order via WhatsApp') }}
                     </button>
+                    <p class="text-center text-[11px] leading-5 text-gray-500">
+                      {{ language.t('بتأكيد الطلب فإنك توافق على', 'By placing an order you agree to the') }}
+                      <a routerLink="/policies/terms" class="font-bold text-[#16834b] underline">{{ language.t('الشروط والأحكام', 'Terms & conditions') }}</a>
+                      {{ language.t('و', 'and') }}
+                      <a routerLink="/policies/refund" class="font-bold text-[#16834b] underline">{{ language.t('سياسة الاسترجاع', 'Refund policy') }}</a>.
+                    </p>
                   </div>
                 }
               </div>
@@ -231,8 +237,26 @@ export class CartPageComponent implements OnInit {
   selectedZoneId = '';
   addressDetails = '';
   customerNotes = '';
+  /** One key per checkout attempt; reused on retry so the server never creates the order twice. */
+  private checkoutKey = '';
+
+  /** Same rule as the server: 05XXXXXXXX, 5XXXXXXXX, +9715XXXXXXXX or 009715XXXXXXXX. */
+  private isUaeMobile(value: string): boolean {
+    let digits = value.replace(/\D/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('971')) digits = digits.slice(3);
+    if (digits.startsWith('0')) digits = digits.slice(1);
+    return /^5\d{8}$/.test(digits);
+  }
+
+  /** Digits-only WhatsApp number that receives orders; overridden by the `WhatsApp` site setting. */
+  private whatsAppNumber = '201001415548';
 
   ngOnInit() {
+    this.api.getSettings().subscribe({ next: settings => {
+      const configured = (settings['WhatsApp'] || '').replace(/\D/g, '');
+      if (configured.length >= 9) this.whatsAppNumber = configured;
+    }, error: () => {} });
     this.api.getDeliveryZones().subscribe({ next: zones => {
       this.zones.set(mergeDeliveryZones(zones));
       this.zonesLoading.set(false);
@@ -310,6 +334,7 @@ export class CartPageComponent implements OnInit {
     }
     if (!deliveryType) { this.showError(this.language.t('اختار توصيل أو استلام من الفرع أولاً.', 'Choose delivery or branch pickup first.')); return; }
     if (!name || !phone) { this.showError(this.language.t('اكتب اسم العميل ورقم الهاتف أولاً.', 'Enter your name and phone number first.')); return; }
+    if (!this.isUaeMobile(phone)) { this.showError(this.language.t('اكتب رقم جوال إماراتي صحيح مثل 05XXXXXXXX.', 'Enter a valid UAE mobile number, e.g. 05XXXXXXXX.')); return; }
     if (!this.cart.items().length) { this.showError(this.language.t('السلة فارغة.', 'Your cart is empty.')); return; }
     if (deliveryType === 'delivery' && this.zonesLoadError()) { this.showError(this.language.t('تعذر تحميل المناطق. حاول مرة أخرى بعد تحديث الصفحة.', 'Delivery areas failed to load. Refresh and try again.')); return; }
     if (deliveryType === 'delivery' && (!zone || this.latitude() === null || this.longitude() === null)) {
@@ -334,6 +359,7 @@ export class CartPageComponent implements OnInit {
     }));
     const savedLocation = this.locationService.selectedLocation();
     const address = deliveryType === 'pickup' ? 'استلام من الفرع' : [savedLocation, this.addressDetails.trim()].filter(Boolean).join(' - ');
+    if (!this.checkoutKey) this.checkoutKey = crypto.randomUUID();
     this.api.createOrder({
       customerName: name,
       customerPhone: phone,
@@ -343,30 +369,25 @@ export class CartPageComponent implements OnInit {
       deliveryZoneId: zone?.id,
       deliveryLatitude: this.latitude() ?? undefined,
       deliveryLongitude: this.longitude() ?? undefined,
-      paymentMethod: 'CashOnDelivery',
+      paymentMethod: 'Cash',
       notes: [this.customerNotes.trim(), ...cartSnapshot.filter(item => item.instructions).map(item => `${item.name}: ${item.instructions}`)].filter(Boolean).join(' | ') || undefined,
       orderChannel: 'WhatsApp',
       items: cartSnapshot.map(item => ({ productId: item.productId, variantId: item.variantId, quantity: item.quantity, unitPrice: item.unitPrice, addonIds: item.addonIds }))
-    }).subscribe({
+    }, this.checkoutKey).subscribe({
       next: order => {
+        // The message is built by the server from the saved order, not from the browser's cart.
         const english = this.language.isEnglish();
-        const currency = english ? 'AED' : 'درهم';
-        const lines = cartSnapshot.map(item => {
-          const addons = item.addons.map(addon => `+ ${addon.name} (${addon.price} ${currency})`).join(english ? ', ' : '، ');
-          const notes = item.instructions ? `\n  ${english ? 'Note' : 'ملاحظة'}: ${item.instructions}` : '';
-          return `• ${item.name}${item.variant ? ` - ${item.variant}` : ''} × ${item.quantity} | ${item.totalPrice} ${currency}${addons ? `\n  ${english ? 'Extras' : 'الإضافات'}: ${addons}` : ''}${notes}`;
-        });
-        const fulfillment = deliveryType === 'pickup'
-          ? (english ? 'Fulfillment: Branch pickup' : 'طريقة الاستلام: استلام من الفرع')
-          : `${english ? 'Fulfillment: Delivery' : 'طريقة الاستلام: توصيل'}\n${english ? 'Emirate and area' : 'الإمارة والمنطقة'}: ${english ? this.emirateNameEn(zone!.emirate) : zone!.emirate} - ${this.zoneLabel(zone!)}\n${english ? 'Address' : 'العنوان'}: ${address}\n${english ? 'Map location' : 'الموقع على الخريطة'}: https://www.google.com/maps?q=${this.latitude()},${this.longitude()}\n${english ? 'Coordinates' : 'الإحداثيات'}: ${this.latitude()}, ${this.longitude()}\n${english ? 'Delivery fee' : 'رسوم التوصيل'}: ${zone!.fee} ${currency}`;
-        const message = [
-          english ? 'New order from Souq & Sofra' : 'طلب جديد من سوق وسفرة', `${english ? 'Order number' : 'رقم الطلب'}: ${order.orderNumber || order.orderId}`,
-          `${english ? 'Customer name' : 'اسم العميل'}: ${name}`, `${english ? 'Phone' : 'رقم الهاتف'}: ${phone}`, fulfillment,
-          `${english ? 'Payment method' : 'طريقة الدفع'}: ${english ? 'Cash' : 'نقداً عند الاستلام'}`, this.customerNotes.trim() ? `${english ? 'Notes' : 'ملاحظات'}: ${this.customerNotes.trim()}` : '',
-          '', english ? 'Items:' : 'المنتجات:', ...lines, '', `${english ? 'Total including delivery' : 'الإجمالي شامل التوصيل'}: ${order.total} ${currency}`
-        ].filter(Boolean).join('\n');
-        whatsappWindow.location.href = `https://wa.me/201001415548?text=${encodeURIComponent(message)}`;
+        const fallback = `https://wa.me/${this.whatsAppNumber}?text=${encodeURIComponent(`${english ? 'Order number' : 'رقم الطلب'}: ${order.orderNumber || order.orderId}`)}`;
+        if (order.viewToken) {
+          this.api.getOrderWhatsAppMessage(order.orderId, order.viewToken, english ? 'en' : 'ar').subscribe({
+            next: result => { whatsappWindow.location.href = result.url; },
+            error: () => { whatsappWindow.location.href = fallback; }
+          });
+        } else {
+          whatsappWindow.location.href = fallback;
+        }
         this.cart.clear();
+        this.checkoutKey = '';
         this.isSubmitting.set(false);
         this.notifications.show(this.language.t(`تم حفظ الطلب رقم ${order.orderNumber || order.orderId} بنجاح.`, `Order ${order.orderNumber || order.orderId} was saved successfully.`), 'success');
       },

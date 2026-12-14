@@ -9,6 +9,11 @@ export const routes: Routes = [
   { path: 'cart', loadComponent: () => import('./features/public/pages/cart/cart-page.component').then(m => m.CartPageComponent) },
   { path: 'checkout', redirectTo: 'cart', pathMatch: 'full' },
   { path: 'contact', loadComponent: () => import('./features/public/pages/contact/contact.component').then(m => m.ContactComponent) },
+  { path: 'policies/refund', data: { policy: 'refund' }, loadComponent: () => import('./features/public/pages/policies/policy-page.component').then(m => m.PolicyPageComponent) },
+  { path: 'policies/delivery', data: { policy: 'delivery' }, loadComponent: () => import('./features/public/pages/policies/policy-page.component').then(m => m.PolicyPageComponent) },
+  { path: 'policies/terms', data: { policy: 'terms' }, loadComponent: () => import('./features/public/pages/policies/policy-page.component').then(m => m.PolicyPageComponent) },
+  { path: 'policies/privacy', data: { policy: 'privacy' }, loadComponent: () => import('./features/public/pages/policies/policy-page.component').then(m => m.PolicyPageComponent) },
+  { path: 'policies', redirectTo: 'policies/terms', pathMatch: 'full' },
 
   // Admin routes remain protected; their screen code is fetched only after navigation.
   { path: 'admin/login', loadComponent: () => import('./features/admin/pages/login/admin-login.component').then(m => m.AdminLoginComponent) },

@@ -136,6 +136,55 @@ type HeroSlide = { image: string; title: string; titleEn: string; subtitle: stri
             </div>
           </div>
 
+          <!-- Legal & business information (shown in footer and policy pages) -->
+          <div class="bg-white p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-xs space-y-5">
+            <div class="border-b border-gray-100 pb-4">
+              <h2 class="text-base font-bold font-baloo text-gray-800">{{ language.t('الهوية القانونية وبيانات النشاط', 'Legal & business information') }}</h2>
+              <p class="text-[11px] text-gray-400">{{ language.t('تظهر في تذييل الموقع وصفحات السياسات، وتطلبها بوابات الدفع قبل الموافقة.', 'Shown in the footer and policy pages. Payment providers require these before approval.') }}</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('الاسم القانوني بالعربية', 'Legal name (Arabic)') }}</label>
+                <input type="text" [(ngModel)]="settings.LegalBusinessName" name="legalName" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('الاسم القانوني بالإنجليزية', 'Legal name (English)') }}</label>
+                <input type="text" dir="ltr" [(ngModel)]="settings.LegalBusinessNameEn" name="legalNameEn" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('رقم الرخصة التجارية', 'Trade license number') }}</label>
+                <input type="text" dir="ltr" [(ngModel)]="settings.TradeLicenseNumber" name="tradeLicense" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('الرقم الضريبي (TRN)', 'VAT registration number (TRN)') }}</label>
+                <input type="text" dir="ltr" inputmode="numeric" maxlength="15" [(ngModel)]="settings.VatTrn" name="vatTrn" placeholder="100XXXXXXXXXXXX" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+                <p class="mt-1 text-[10px] text-gray-400">{{ language.t('15 رقماً. اتركه فارغاً إن لم يكن المطعم مسجلاً في الضريبة.', '15 digits. Leave empty if the restaurant is not VAT-registered.') }}</p>
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('بريد الدعم', 'Support email') }}</label>
+                <input type="email" dir="ltr" [(ngModel)]="settings.SupportEmail" name="supportEmail" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('هاتف الدعم', 'Support phone') }}</label>
+                <input type="text" dir="ltr" [(ngModel)]="settings.SupportPhone" name="supportPhone" placeholder="+971 2 633 3136" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('تاريخ آخر تحديث للسياسات', 'Policies last updated') }}</label>
+                <input type="date" dir="ltr" [(ngModel)]="settings.PoliciesLastUpdated" name="policiesUpdated" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div class="sm:col-span-2 rounded-2xl bg-orange-50/60 p-3 text-[11px] text-orange-900">
+                {{ language.t('رقم الواتساب أعلاه يُستخدم لإرسال الطلبات. استخدم رقم واتساب أعمال إماراتي بصيغة ‎+971 5X XXX XXXX.', 'The WhatsApp number above receives orders. Use a UAE WhatsApp Business number in the format +971 5X XXX XXXX.') }}
+                <span class="mt-1 block">{{ language.t('صفحات السياسات:', 'Policy pages:') }}
+                  <a routerLink="/policies/refund" target="_blank" class="font-bold underline">{{ language.t('الاسترجاع', 'Refund') }}</a> ·
+                  <a routerLink="/policies/delivery" target="_blank" class="font-bold underline">{{ language.t('التوصيل', 'Delivery') }}</a> ·
+                  <a routerLink="/policies/terms" target="_blank" class="font-bold underline">{{ language.t('الشروط', 'Terms') }}</a> ·
+                  <a routerLink="/policies/privacy" target="_blank" class="font-bold underline">{{ language.t('الخصوصية', 'Privacy') }}</a>
+                </span>
+                <span class="mt-1 block font-bold">{{ language.t('نصوص السياسات نموذج مبدئي، ويجب مراجعتها من المالك أو مستشار قانوني قبل تفعيل الدفع.', 'The policy texts are a starting template; the owner or a legal adviser must review them before payments go live.') }}</span>
+              </div>
+            </div>
+          </div>
+
           <!-- Site logo management -->
           <div class="bg-white p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-xs space-y-5">
             <div class="border-b border-gray-100 pb-4"><h2 class="text-base font-bold font-baloo text-gray-800">{{ language.t('شعار الموقع', 'Store logo') }}</h2><p class="text-[11px] text-gray-400">{{ language.t('رفع شعار المتجر وحفظه ضمن إعدادات الموقع على الخادم', 'Upload and save the store logo in site settings') }}</p></div>

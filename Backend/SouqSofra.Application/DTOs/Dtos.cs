@@ -113,7 +113,11 @@ namespace SouqSofra.Application.DTOs
         string? Notes, 
         DateTime CreatedAt, 
         List<OrderItemDto> Items,
-        string OrderChannel = "Website"
+        string OrderChannel = "Website",
+        string PaymentStatus = "Pending",
+        decimal AmountPaid = 0,
+        decimal AmountRefunded = 0,
+        DateTime? PaymentExpiresAt = null
     );
 
     public record OrderItemCreateDto(
