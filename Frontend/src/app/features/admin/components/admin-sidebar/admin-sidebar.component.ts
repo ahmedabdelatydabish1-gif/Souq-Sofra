@@ -4,6 +4,7 @@ import { Router, RouterModule } from '@angular/router';
 import { LanguageService } from '../../../../core/services/language.service';
 import { AuthService } from '../../../../core/services/auth.service';
 import { NotificationService } from '../../../../core/services/notification.service';
+import { PaymentAlertService } from '../../../../core/services/payment-alert.service';
 
 @Component({
   selector: 'app-admin-sidebar', standalone: true, imports: [CommonModule, RouterModule],
@@ -59,6 +60,7 @@ import { NotificationService } from '../../../../core/services/notification.serv
                 }
               </svg>
             </span>
+            @if (item.icon === 'payments' && paymentAlerts.awaiting() > 0) { <span class="absolute top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-black text-white shadow" [class.left-1.5]="!language.isEnglish()" [class.right-1.5]="language.isEnglish()" [attr.aria-label]="language.t('طلبات واتساب بانتظار التأكيد', 'WhatsApp orders waiting for confirmation')">{{ paymentAlerts.awaiting() }}</span> }
             @if (!isCollapsed()) { <span class="truncate">{{language.t(item.label, item.labelEn)}}</span><span class="admin-nav-link-dot mr-auto h-1.5 w-1.5 rounded-full bg-transparent transition"></span> }
           </a>
         }
@@ -123,6 +125,8 @@ import { NotificationService } from '../../../../core/services/notification.serv
 export class AdminSidebarComponent {
   language = inject(LanguageService);
   auth = inject(AuthService); private router = inject(Router); private notifications = inject(NotificationService);
+  paymentAlerts = inject(PaymentAlertService);
+  constructor() { this.paymentAlerts.start(); }
   collapsed = signal(localStorage.getItem('souq_admin_sidebar_collapsed') === 'true');
   mobileOpen = signal(false);
   private items = [
@@ -147,5 +151,5 @@ export class AdminSidebarComponent {
   isCollapsed() { return this.collapsed() && typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches; }
   toggleCollapsed() { this.collapsed.update(value => !value); localStorage.setItem('souq_admin_sidebar_collapsed',String(this.collapsed())); }
   toggleMobile() { this.mobileOpen.update(value => !value); }
-  async logout() { if (await this.notifications.confirm(this.language.t('هل أنت متأكد من تسجيل الخروج؟','Are you sure you want to log out?'))) this.auth.logout(); }
+  async logout() { if (await this.notifications.confirm(this.language.t('هل أنت متأكد من تسجيل الخروج؟','Are you sure you want to log out?'))) { this.paymentAlerts.stop(); this.auth.logout(); } }
 }

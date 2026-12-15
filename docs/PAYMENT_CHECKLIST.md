@@ -44,15 +44,16 @@ Tracks [PAYMENT_PLAN.md](PAYMENT_PLAN.md). Tick each item when it is done.
 ## Phase 2: Pay, pending and refund for each method
 
 ### 2.1 Card
-- [ ] Provider keys stored in user-secrets or environment variables
-- [ ] `POST /api/payments/{orderId}/card/session`
-- [ ] Webhook endpoint with signature check and duplicate protection
-- [ ] Payment success sets the order to Paid; failure sets it to Failed
-- [ ] Retry payment from a Failed order
-- [ ] Expiry stops the provider session
-- [ ] Full and partial refunds through the provider API
-- [ ] Refund webhook updates the refund status
-- [ ] Apple Pay / Google Pay enabled
+- [x] Provider keys read from user-secrets or environment variables (`Stripe:SecretKey`, `Stripe:WebhookSecret`); card stays hidden until both are set
+- [ ] **Owner:** create the Stripe account and add the keys (see [PAYMENT_SETUP.md](PAYMENT_SETUP.md))
+- [x] `POST /api/payments/{orderId}/card/session` (Stripe Checkout, needs the order token)
+- [x] Webhook endpoint `POST /api/payments/webhook/stripe` with signature check and duplicate protection
+- [x] Payment success sets the order to Paid; a declined card stays on Stripe's page so the customer can try again; payment after expiry is refunded automatically
+- [x] Retry payment from a Failed order (customer "Pay now" / admin "Retry card link")
+- [x] Expiry stops the provider session
+- [x] Full and partial refunds through the provider API
+- [x] Refund webhook updates the refund status
+- [ ] Apple Pay / Google Pay: **owner** switches them on in the Stripe dashboard (no code needed)
 
 ### 2.2 Cash
 - [x] Collection point set automatically (Branch for pickup, Driver for delivery)
@@ -97,30 +98,30 @@ Tracks [PAYMENT_PLAN.md](PAYMENT_PLAN.md). Tick each item when it is done.
 - [x] Settings page: methods on/off, WhatsApp number, timeouts, cash maximum (Card stays off until a provider is connected)
 
 ## Phase 5: Receipts and notifications
-- [ ] VAT tax invoice for each Paid order
-- [ ] Credit note for each refund
-- [ ] Customer email or SMS: order received
-- [ ] Customer email or SMS: payment confirmed
-- [ ] Customer email or SMS: payment expired
-- [ ] Customer email or SMS: refund issued
-- [ ] Admin alert for new WhatsApp orders awaiting confirmation
+- [x] VAT tax invoice for each Paid order (`/order/:id/receipt`, printable)
+- [x] Credit note for each refund
+- [x] Customer email: order received (SMS not built; email needs SMTP settings)
+- [x] Customer email: payment confirmed
+- [x] Customer email: payment expired
+- [x] Customer email: refund issued
+- [x] Admin alert for new WhatsApp orders awaiting confirmation (sidebar badge and sound)
 
 ## Phase 6: Security and reliability
-- [ ] Webhook signature check and duplicate protection verified
-- [ ] Order status page requires its token
-- [ ] Payment actions run in database transactions and are logged in `PaymentEvents`
-- [ ] Refund amount limited to `AmountPaid − AmountRefunded`
-- [ ] Totals calculated only on the server
-- [ ] No card data stored or passed through the restaurant's server
+- [x] Webhook signature check and duplicate protection verified (unit tests)
+- [x] Order status page, invoice and card session require the order token
+- [x] Payment actions save in one database transaction each, with a concurrency check, and are logged in `PaymentEvents`
+- [x] Refund amount limited to `AmountPaid − AmountRefunded − refunds still pending`
+- [x] Totals calculated only on the server
+- [x] No card data stored or passed through the restaurant's server (Stripe-hosted page)
 
 ## Phase 7: Testing
-- [ ] Unit tests: allowed and forbidden status changes
-- [ ] Unit tests: refund amount limits
-- [ ] Unit tests: expiry job
-- [ ] Card test mode: success, declined, 3-D Secure, duplicate webhook, full and partial refund
-- [ ] Manual flows: cash collect and refund
-- [ ] Manual flows: WhatsApp confirm, reject, expire and refund
-- [ ] End-to-end: each method from cart to order status page, in Arabic and English
+- [x] Unit tests: allowed and forbidden status changes (`Backend/SouqSofra.Tests`)
+- [x] Unit tests: refund amount limits
+- [x] Unit tests: expiry job
+- [ ] **Owner:** card test mode: success, declined, 3-D Secure, duplicate webhook, full and partial refund
+- [ ] **Owner:** manual flows: cash collect and refund
+- [ ] **Owner:** manual flows: WhatsApp confirm, reject, expire and refund
+- [ ] **Owner:** end-to-end: each method from cart to order status page, in Arabic and English
 
 ## Done when
 - [ ] Every order has exactly one payment method and a valid payment status

@@ -14,6 +14,7 @@ interface PaymentDetails {
     orderId: number; orderNumber: string; totalAmount: number; vatAmount: number;
     paymentMethod: string; paymentStatus: string; cashCollectionPoint?: string | null;
     amountPaid: number; amountRefunded: number; paymentExpiresAt?: string | null; paidAt?: string | null; orderStatus: string;
+    viewToken?: string; receiptIssuedAt?: string | null;
   };
   refundable: number;
   canExtend: boolean;
@@ -61,6 +62,9 @@ interface PaymentDetails {
           <div class="rounded-xl bg-sky-50 p-2"><dt class="text-[10px] text-sky-700">{{ language.t('المسترد', 'Refunded') }}</dt><dd class="font-black text-sky-800">{{ money(d.order.amountRefunded) }}</dd></div>
         </dl>
 
+        @if (d.order.receiptIssuedAt && d.order.viewToken) {
+          <a [href]="'/order/' + d.order.orderId + '/receipt?t=' + d.order.viewToken" target="_blank" rel="noopener" class="mt-3 inline-flex rounded-lg bg-slate-100 px-3 py-2 font-bold text-slate-700 hover:bg-slate-200">🧾 {{ language.t('الفاتورة الضريبية', 'Tax invoice') }}</a>
+        }
         @if (d.order.orderStatus === 'Completed' && (d.order.paymentStatus === 'Pending' || d.order.paymentStatus === 'AwaitingPayment')) {
           <p class="mt-3 rounded-xl bg-rose-50 p-3 font-bold text-rose-700">⚠ {{ language.t('تم تسليم الطلب لكن الدفع لم يُسجَّل بعد.', 'This order was delivered but its payment has not been recorded.') }}</p>
         }
@@ -93,7 +97,10 @@ interface PaymentDetails {
                 <p class="text-slate-500">{{ language.t('الحد الأقصى:', 'Up to:') }} {{ money(d.refundable) }}</p>
               }
             }
-            @if (a === 'confirm' || a === 'refund') {
+            @if (a === 'refund' && normalized() === 'Card') {
+              <p class="text-slate-500">{{ language.t('يُعاد المبلغ إلى بطاقة العميل عبر Stripe، وقد يظهر بعد 5 إلى 14 يوم عمل.', 'The money goes back to the customer\'s card through Stripe; it can take 5–14 business days to show.') }}</p>
+            }
+            @if (a === 'confirm' || (a === 'refund' && normalized() !== 'Card')) {
               <label class="block font-bold text-slate-600">{{ language.t('المرجع (رقم التحويل أو الإيصال)', 'Reference (transfer or receipt number)') }}{{ referenceRequired() ? ' *' : '' }}
                 <input type="text" maxlength="100" [(ngModel)]="formReference" name="reference" [required]="referenceRequired()" dir="ltr" class="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-normal">
               </label>
@@ -188,7 +195,7 @@ export class PaymentPanelComponent implements OnChanges, OnDestroy {
   });
   canExtend = computed(() => !!this.details()?.canExtend && this.auth.hasPermission('payments.confirm'));
   canRetry = computed(() => this.details()?.order.paymentStatus === 'Failed' && this.normalized() !== 'Cash' && this.auth.hasPermission('payments.confirm'));
-  referenceRequired = computed(() => this.action() === 'confirm' || (this.action() === 'refund' && this.normalized() !== 'Cash'));
+  referenceRequired = computed(() => this.action() === 'confirm' || (this.action() === 'refund' && this.normalized() === 'WhatsApp'));
   hasActions = computed(() => (['collect', 'noShow', 'confirm', 'reject', 'refund'] as PaymentAction[]).some(a => this.can(a)) || this.canExtend() || this.canRetry());
 
   ngOnChanges() { this.action.set(null); this.details.set(null); this.load(); }

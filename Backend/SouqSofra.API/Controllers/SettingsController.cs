@@ -14,12 +14,14 @@ namespace SouqSofra.API.Controllers
     {
         private readonly AppDbContext _context;
         private readonly IMemoryCache _cache;
+        private readonly SouqSofra.Infrastructure.Payments.ICardPaymentGateway _cardGateway;
         public const string SettingsCacheKey = "public-site-settings";
 
-        public SettingsController(AppDbContext context, IMemoryCache cache)
+        public SettingsController(AppDbContext context, IMemoryCache cache, SouqSofra.Infrastructure.Payments.ICardPaymentGateway cardGateway)
         {
             _context = context;
             _cache = cache;
+            _cardGateway = cardGateway;
         }
 
         [HttpGet]
@@ -33,7 +35,12 @@ namespace SouqSofra.API.Controllers
                     .ToDictionaryAsync(setting => setting.SettingKey, setting => setting.SettingValue);
             });
 
-            return Ok(settings ?? new Dictionary<string, string>());
+            // Not stored: tells the shop and the admin whether the card provider keys are set on the server.
+            var result = new Dictionary<string, string>(settings ?? new Dictionary<string, string>())
+            {
+                ["CardPaymentsAvailable"] = _cardGateway.IsConfigured ? "true" : "false"
+            };
+            return Ok(result);
         }
 
 

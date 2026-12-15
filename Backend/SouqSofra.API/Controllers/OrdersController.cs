@@ -25,6 +25,8 @@ namespace SouqSofra.API.Controllers
         private readonly IMemoryCache _cache;
         private readonly ILogger<OrdersController> _logger;
         private readonly IPaymentService _payments;
+        private readonly ICardPaymentGateway _cardGateway;
+        private readonly ICustomerNotificationQueue _notifications;
 
         /// <summary>Kitchen/delivery statuses staff may set.</summary>
         private static readonly string[] OrderStatuses = ["Pending", "Preparing", "OutForDelivery", "Completed", "Cancelled"];
@@ -33,8 +35,11 @@ namespace SouqSofra.API.Controllers
         private const int MaxNoShowsForCash = 2;
         private const int NoShowLookbackDays = 90;
 
-        public OrdersController(AppDbContext context, IMemoryCache cache, ILogger<OrdersController> logger, IPaymentService payments)
+        public OrdersController(AppDbContext context, IMemoryCache cache, ILogger<OrdersController> logger, IPaymentService payments,
+            ICardPaymentGateway cardGateway, ICustomerNotificationQueue notifications)
         {
+            _cardGateway = cardGateway;
+            _notifications = notifications;
             _context = context;
             _cache = cache;
             _logger = logger;
@@ -201,7 +206,7 @@ namespace SouqSofra.API.Controllers
             }
 
             var paymentSettings = PaymentSettings.From(siteSettings);
-            if (!paymentSettings.IsEnabled(paymentMethod))
+            if (!paymentSettings.IsEnabled(paymentMethod) || (paymentMethod == PaymentMethods.Card && !_cardGateway.IsConfigured))
                 return BadRequest(new { message = "طريقة الدفع المختارة غير متاحة حالياً." });
 
             // Customers who repeatedly did not pay for cash orders must pay in advance.
@@ -366,6 +371,7 @@ namespace SouqSofra.API.Controllers
             {
                 await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
+                _notifications.Enqueue(new CustomerNotice(CustomerNoticeKinds.OrderReceived, order.OrderId));
             }
             catch (DbUpdateException) when (idempotencyKey != null)
             {
@@ -450,6 +456,74 @@ namespace SouqSofra.API.Controllers
                 }),
                 paymentTimeline = utcTimeline,
                 serverTime = DateTime.UtcNow
+            });
+        }
+
+        /// <summary>
+        /// Public VAT tax invoice for a paid order, plus a credit note for each completed refund (Phase 5).
+        /// Requires the order's view token.
+        /// </summary>
+        [HttpGet("{orderId:int}/receipt")]
+        [EnableRateLimiting("pageviews")]
+        public async Task<IActionResult> Receipt(int orderId, [FromQuery] string? token)
+        {
+            var order = await _context.Orders.AsNoTracking().AsSplitQuery()
+                .Include(o => o.Items).ThenInclude(item => item.Addons)
+                .Include(o => o.PaymentTransactions)
+                .FirstOrDefaultAsync(o => o.OrderId == orderId);
+            if (order == null || !TokenMatches(order.ViewToken, token))
+                return NotFound(new { message = "الطلب غير موجود." });
+            if (order.AmountPaid <= 0 || order.ReceiptIssuedAt == null)
+                return Conflict(new { message = "الفاتورة تصدر بعد تأكيد الدفع." });
+
+            var keys = new[] { "LegalBusinessName", "LegalBusinessNameEn", "VatTrn", "TradeLicenseNumber", "SupportPhone", "SupportEmail", "VATPercentage" };
+            var settings = await _context.SiteSettings.AsNoTracking().Where(s => keys.Contains(s.SettingKey))
+                .ToDictionaryAsync(s => s.SettingKey, s => s.SettingValue);
+            var vatPercent = PaymentSettings.From(settings).VatPercent;
+            var branch = await _context.Branches.AsNoTracking().Where(b => b.BranchId == order.BranchId)
+                .Select(b => new { b.NameAr, b.NameEn, b.AddressAr, b.AddressEn, b.Phone }).FirstOrDefaultAsync();
+
+            var succeeded = order.PaymentTransactions.Where(t => t.Status == PaymentTransactionStatuses.Succeeded).OrderBy(t => t.CreatedAt).ToList();
+            var creditNotes = succeeded.Where(t => t.Type == PaymentTransactionTypes.Refund).Select(t => new
+            {
+                number = $"CN-{t.PaymentTransactionId:D6}",
+                issuedAt = Utc(t.CreatedAt),
+                amount = t.Amount,
+                vatAmount = PaymentService.VatIncluded(t.Amount, vatPercent),
+                reason = t.Reason
+            });
+
+            return Ok(new
+            {
+                invoiceNumber = $"INV-{order.OrderId:D6}",
+                issuedAt = Utc(order.ReceiptIssuedAt.Value),
+                seller = new
+                {
+                    nameAr = settings.GetValueOrDefault("LegalBusinessName"),
+                    nameEn = settings.GetValueOrDefault("LegalBusinessNameEn"),
+                    trn = settings.GetValueOrDefault("VatTrn"),
+                    tradeLicense = settings.GetValueOrDefault("TradeLicenseNumber"),
+                    phone = settings.GetValueOrDefault("SupportPhone") ?? branch?.Phone,
+                    email = settings.GetValueOrDefault("SupportEmail"),
+                    branch
+                },
+                customer = new { order.CustomerName, order.CustomerPhone, order.DeliveryAddress },
+                order.OrderNumber,
+                vatPercent,
+                items = order.Items.Select(i => new
+                {
+                    i.ProductNameAr, i.ProductNameEn, i.VariantNameAr, i.VariantNameEn, i.Quantity, i.UnitPrice, i.TotalPrice,
+                    addons = i.Addons.Select(a => new { a.NameAr, a.NameEn, a.Price })
+                }),
+                order.SubTotal,
+                order.DeliveryFee,
+                totalExclVat = order.TotalAmount - order.VatAmount,
+                order.VatAmount,
+                order.TotalAmount,
+                order.PaymentMethod,
+                payments = succeeded.Where(t => t.Type == PaymentTransactionTypes.Charge).Select(t => new { t.Amount, paidAt = Utc(t.CreatedAt) }),
+                creditNotes,
+                order.AmountRefunded
             });
         }
 

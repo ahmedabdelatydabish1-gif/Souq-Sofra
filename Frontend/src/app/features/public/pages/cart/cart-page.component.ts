@@ -156,6 +156,10 @@ import { PaymentMethod } from '../../../../core/models/models';
                     <label class="block text-xs font-bold text-gray-700">{{ language.t('رقم الهاتف', 'Phone number') }} *
                       <input [(ngModel)]="customerPhone" name="orderCustomerPhone" required autocomplete="tel" type="tel" dir="ltr" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-3 text-left text-sm outline-none transition placeholder:text-gray-400 focus:border-primary focus:bg-white focus:ring-4 focus:ring-orange-100" [placeholder]="language.t('05xxxxxxxx', 'Phone number')">
                     </label>
+                    <label class="block text-xs font-bold text-gray-700">{{ language.t('البريد الإلكتروني (اختياري)', 'Email (optional)') }}
+                      <input [(ngModel)]="customerEmail" name="orderCustomerEmail" autocomplete="email" type="email" dir="ltr" maxlength="150" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-3 text-left text-sm outline-none transition placeholder:text-gray-400 focus:border-primary focus:bg-white focus:ring-4 focus:ring-orange-100" placeholder="name@example.com">
+                      <span class="mt-1 block text-[11px] font-normal text-gray-500">{{ language.t('نرسل عليه تأكيد الطلب والدفع والفاتورة.', 'We send your order, payment and invoice updates here.') }}</span>
+                    </label>
                     @if (deliveryType() === 'delivery') {
                       <label class="block text-xs font-bold text-gray-700">{{ language.t('الإمارة', 'Emirate') }} *
                         <select [(ngModel)]="selectedEmirate" name="deliveryEmirate" (ngModelChange)="onEmirateChange()" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-3 text-sm outline-none transition focus:border-primary focus:ring-4 focus:ring-orange-100">
@@ -251,6 +255,7 @@ export class CartPageComponent implements OnInit {
   longitude = signal<number | null>(null);
   customerName = '';
   customerPhone = '';
+  customerEmail = '';
   selectedEmirate = '';
   selectedZoneId = '';
   addressDetails = '';
@@ -274,8 +279,10 @@ export class CartPageComponent implements OnInit {
   ngOnInit() {
     this.api.getSettings().subscribe({ next: settings => {
       const allowed: PaymentMethod[] = ['Card', 'Cash', 'WhatsApp'];
+      const cardReady = settings['CardPaymentsAvailable'] === 'true';
       const configured = (settings['PaymentMethodsEnabled'] || 'Cash,WhatsApp')
-        .split(',').map(value => value.trim()).filter((value): value is PaymentMethod => allowed.includes(value as PaymentMethod));
+        .split(',').map(value => value.trim()).filter((value): value is PaymentMethod => allowed.includes(value as PaymentMethod))
+        .filter(value => value !== 'Card' || cardReady);
       if (configured.length) this.enabledMethods.set(configured);
       if (this.paymentMethod() && !configured.includes(this.paymentMethod()!)) this.paymentMethod.set(null);
     }, error: () => {} });
@@ -385,6 +392,7 @@ export class CartPageComponent implements OnInit {
     this.api.createOrder({
       customerName: name,
       customerPhone: phone,
+      customerEmail: this.customerEmail.trim() || undefined,
       deliveryAddress: address,
       branchId: 1,
       deliveryType,
@@ -406,7 +414,16 @@ export class CartPageComponent implements OnInit {
           return;
         }
         this.recentOrders.add({ orderId: order.orderId, orderNumber: order.orderNumber, token: order.viewToken, createdAt: new Date().toISOString() });
-        // Card (Phase 2.1) will redirect to the provider here when order.nextAction === 'redirect'.
+        if (order.nextAction === 'redirect') {
+          // Card: go straight to the provider's secure page. If that fails, the status page offers "Pay now".
+          const token = order.viewToken;
+          this.isSubmitting.set(true);
+          this.api.createCardSession(order.orderId, token).subscribe({
+            next: session => { window.location.href = session.url; },
+            error: () => { this.isSubmitting.set(false); this.router.navigate(['/order', order.orderId], { queryParams: { t: token } }); }
+          });
+          return;
+        }
         this.router.navigate(['/order', order.orderId], { queryParams: { t: order.viewToken } });
       },
       error: (error) => {

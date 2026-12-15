@@ -62,12 +62,15 @@ type HeroSlide = { image: string; title: string; titleEn: string; subtitle: stri
             </div>
             <div class="grid gap-3 sm:grid-cols-3">
               @for (m of paymentMethodOptions; track m.key) {
-                <label class="flex items-start gap-3 rounded-2xl border p-4 text-xs" [class.border-primary]="isPaymentMethodEnabled(m.key)" [class.bg-orange-50]="isPaymentMethodEnabled(m.key)" [class.border-gray-200]="!isPaymentMethodEnabled(m.key)" [class.opacity-60]="m.key === 'Card'">
-                  <input type="checkbox" class="mt-0.5 h-4 w-4 accent-orange-600" [checked]="isPaymentMethodEnabled(m.key)" [disabled]="m.key === 'Card' && !isPaymentMethodEnabled('Card')" (change)="togglePaymentMethod(m.key, $any($event.target).checked)">
+                <label class="flex items-start gap-3 rounded-2xl border p-4 text-xs" [class.border-primary]="isPaymentMethodEnabled(m.key)" [class.bg-orange-50]="isPaymentMethodEnabled(m.key)" [class.border-gray-200]="!isPaymentMethodEnabled(m.key)" [class.opacity-60]="m.key === 'Card' && !cardAvailable()">
+                  <input type="checkbox" class="mt-0.5 h-4 w-4 accent-orange-600" [checked]="isPaymentMethodEnabled(m.key)" [disabled]="m.key === 'Card' && !cardAvailable() && !isPaymentMethodEnabled('Card')" (change)="togglePaymentMethod(m.key, $any($event.target).checked)">
                   <span><b class="block text-sm text-gray-800">{{ language.t(m.ar, m.en) }}</b><span class="text-gray-500">{{ language.t(m.noteAr, m.noteEn) }}</span></span>
                 </label>
               }
             </div>
+            @if (!cardAvailable()) {
+              <p class="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{{ language.t('الدفع بالبطاقة غير متاح بعد: يجب إضافة مفاتيح Stripe على الخادم (انظر docs/PAYMENT_SETUP.md).', 'Card payments are not available yet: add the Stripe keys on the server (see docs/PAYMENT_SETUP.md).') }}</p>
+            }
             @if (!enabledPaymentMethods().length) {
               <p class="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{{ language.t('يجب تفعيل طريقة دفع واحدة على الأقل.', 'Turn on at least one payment method.') }}</p>
             }
@@ -757,8 +760,11 @@ export class AdminSettingsComponent implements OnInit {
   readonly paymentMethodOptions = [
     { key: 'Cash', ar: 'نقدًا', en: 'Cash', noteAr: 'في الفرع عند الاستلام أو للسائق عند التوصيل.', noteEn: 'At the branch for pickup, or to the driver on delivery.' },
     { key: 'WhatsApp', ar: 'واتساب', en: 'WhatsApp', noteAr: 'يرسل العميل الطلب ويؤكد الموظف الدفع يدويًا.', noteEn: 'The customer sends the order; staff confirm payment by hand.' },
-    { key: 'Card', ar: 'بطاقة', en: 'Card', noteAr: 'يتطلب ربط مزود الدفع أولًا.', noteEn: 'Needs a payment provider to be connected first.' }
+    { key: 'Card', ar: 'بطاقة', en: 'Card', noteAr: 'فيزا وماستركارد وApple Pay وGoogle Pay عبر Stripe.', noteEn: 'Visa, Mastercard, Apple Pay and Google Pay through Stripe.' }
   ];
+
+  /** Set by the server: true only when the Stripe keys are configured. */
+  cardAvailable(): boolean { return this.settings['CardPaymentsAvailable'] === 'true'; }
 
   enabledPaymentMethods(): string[] {
     const value = this.settings['PaymentMethodsEnabled'] ?? 'Cash,WhatsApp';
@@ -781,7 +787,7 @@ export class AdminSettingsComponent implements OnInit {
 
     this.syncHeroSlidesToSettings();
     const settingsToSave = Object.fromEntries(
-      Object.entries(this.settings).filter(([key, value]) => key !== 'DeliveryFee' && key !== 'DeliveryZones' && !key.startsWith('DeliveryZonesChunk') && value !== undefined)
+      Object.entries(this.settings).filter(([key, value]) => key !== 'CardPaymentsAvailable' && key !== 'DeliveryFee' && key !== 'DeliveryZones' && !key.startsWith('DeliveryZonesChunk') && value !== undefined)
         .map(([key, value]) => [key, value === null ? "" : String(value)])
     );
 

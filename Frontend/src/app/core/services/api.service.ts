@@ -207,6 +207,16 @@ export class ApiService {
     return this.http.get<OrderTracking>(`${this.apiUrl}/orders/${orderId}/track`, { params: new HttpParams().set('token', token) });
   }
 
+  /** Opens the card provider's secure payment page for an order. Returns its URL. */
+  createCardSession(orderId: number, token: string): Observable<{ url: string }> {
+    return this.http.post<{ url: string }>(`${this.apiUrl}/payments/${orderId}/card/session`, {}, { params: new HttpParams().set('token', token) });
+  }
+
+  /** VAT tax invoice (and credit notes) for a paid order. `token` is the order's viewToken. */
+  getOrderReceipt(orderId: number, token: string): Observable<any> {
+    return this.http.get(`${this.apiUrl}/orders/${orderId}/receipt`, { params: new HttpParams().set('token', token) });
+  }
+
   /** Server-built WhatsApp message for a saved order. `token` is the order's viewToken. */
   getOrderWhatsAppMessage(orderId: number, token: string, lang: 'ar' | 'en'): Observable<{ phone: string; message: string; url: string }> {
     const params = new HttpParams().set('token', token).set('lang', lang);

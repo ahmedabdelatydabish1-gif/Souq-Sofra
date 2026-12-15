@@ -5,7 +5,7 @@ using SouqSofra.Infrastructure.Data;
 
 namespace SouqSofra.Infrastructure.Payments
 {
-    public sealed record PaymentResult(bool Success, string? Error = null, Order? Order = null, bool Conflict = false)
+    public sealed record PaymentResult(bool Success, string? Error = null, Order? Order = null, bool Conflict = false, string? RedirectUrl = null)
     {
         public static PaymentResult Ok(Order order) => new(true, null, order);
         public static PaymentResult Fail(string error, bool conflict = false) => new(false, error, null, conflict);
@@ -47,17 +47,40 @@ namespace SouqSofra.Infrastructure.Payments
 
         /// <summary>Expires unpaid orders whose time is up. Returns how many were expired.</summary>
         Task<int> ExpireDueAsync(DateTime now, CancellationToken cancellationToken = default);
+
+        // ---------- Card (provider) ----------
+
+        /// <summary>Opens a provider checkout for a card order (also from Failed, as a retry). Returns the page URL in <see cref="PaymentResult.RedirectUrl"/>.</summary>
+        Task<PaymentResult> StartCardCheckoutAsync(int orderId, string successUrl, string cancelUrl, PaymentActor actor, CancellationToken cancellationToken = default);
+
+        /// <summary>Webhook: the provider says a checkout was paid. Safe to call more than once.</summary>
+        Task<PaymentResult> CompleteCardCheckoutAsync(string sessionId, string? paymentIntentId, decimal amount, CancellationToken cancellationToken = default);
+
+        /// <summary>Webhook: a checkout ended unpaid at the provider.</summary>
+        Task<PaymentResult> CardCheckoutEndedAsync(string sessionId, CancellationToken cancellationToken = default);
+
+        /// <summary>Webhook: a provider refund finished. Safe to call more than once.</summary>
+        Task<PaymentResult> CompleteCardRefundAsync(string refundId, bool succeeded, bool failed, CancellationToken cancellationToken = default);
+
+        /// <summary>Money received but not yet refunded, minus refunds still being processed.</summary>
+        Task<decimal> RefundableAsync(int orderId, CancellationToken cancellationToken = default);
     }
 
     public sealed class PaymentService : IPaymentService
     {
         private readonly AppDbContext _context;
         private readonly IReadOnlyDictionary<string, IPaymentMethodHandler> _handlers;
+        private readonly ICardPaymentGateway _gateway;
+        private readonly ICustomerNotificationQueue _notifications;
+        /// <summary>Messages for the customer, sent only once the change that caused them is saved.</summary>
+        private readonly List<CustomerNotice> _pendingNotices = new();
 
-        public PaymentService(AppDbContext context, IEnumerable<IPaymentMethodHandler> handlers)
+        public PaymentService(AppDbContext context, IEnumerable<IPaymentMethodHandler> handlers, ICardPaymentGateway gateway, ICustomerNotificationQueue notifications)
         {
             _context = context;
             _handlers = handlers.ToDictionary(handler => handler.Method, StringComparer.Ordinal);
+            _gateway = gateway;
+            _notifications = notifications;
         }
 
         public IPaymentMethodHandler Handler(string method) =>
@@ -174,9 +197,19 @@ namespace SouqSofra.Infrastructure.Payments
             if (!PaymentStateMachine.HoldsMoney(order.PaymentStatus))
                 return PaymentResult.Fail($"لا يمكن الاسترداد لطلب حالته {order.PaymentStatus}.", conflict: true);
 
-            var refundable = order.AmountPaid - order.AmountRefunded;
+            var refundable = await RefundableAsync(orderId, cancellationToken);
             if (amount > refundable)
                 return PaymentResult.Fail($"أقصى مبلغ يمكن استرداده هو {refundable}.");
+
+            if (order.PaymentMethod == PaymentMethods.Card)
+            {
+                // Card refunds go back to the original payment; staff do not type a reference.
+                reference = await _context.PaymentTransactions
+                    .Where(t => t.OrderId == orderId && t.Type == PaymentTransactionTypes.Charge && t.Status == PaymentTransactionStatuses.Succeeded)
+                    .OrderByDescending(t => t.CreatedAt)
+                    .Select(t => t.ProviderReference)
+                    .FirstOrDefaultAsync(cancellationToken);
+            }
 
             var outcome = await Handler(order.PaymentMethod).RefundAsync(order, amount, reference, cancellationToken);
             if (!outcome.Accepted) return PaymentResult.Fail(outcome.Error ?? "تعذر تنفيذ الاسترداد.");
@@ -269,17 +302,195 @@ namespace SouqSofra.Infrastructure.Payments
             }
 
             if (due.Count == 0) return 0;
+
+            var dueIds = due.Select(o => o.OrderId).ToList();
+            var openCheckouts = await _context.PaymentTransactions
+                .Where(t => dueIds.Contains(t.OrderId) && t.Type == PaymentTransactionTypes.Charge && t.Status == PaymentTransactionStatuses.Pending)
+                .ToListAsync(cancellationToken);
+            foreach (var checkout in openCheckouts)
+            {
+                checkout.Status = PaymentTransactionStatuses.Failed;
+                checkout.Notes = Trim($"{checkout.Notes} · expired with the order", 500);
+            }
+
             try
             {
                 await _context.SaveChangesAsync(cancellationToken);
-                return due.Count;
             }
             catch (DbUpdateConcurrencyException)
             {
                 // Another request (e.g. a payment confirmation) won the race; the next run will retry.
                 _context.ChangeTracker.Clear();
+                _pendingNotices.Clear();
                 return 0;
             }
+
+            FlushNotices();
+            // Stop the provider pages so a customer cannot pay an order we already expired.
+            foreach (var checkout in openCheckouts.Where(c => !string.IsNullOrEmpty(c.ProviderReference)))
+                await _gateway.ExpireCheckoutAsync(checkout.ProviderReference!, cancellationToken);
+            return due.Count;
+        }
+
+        public async Task<decimal> RefundableAsync(int orderId, CancellationToken cancellationToken = default)
+        {
+            var totals = await _context.Orders.AsNoTracking().Where(o => o.OrderId == orderId)
+                .Select(o => new { o.AmountPaid, o.AmountRefunded }).FirstOrDefaultAsync(cancellationToken);
+            if (totals == null) return 0;
+            var pendingRefunds = await _context.PaymentTransactions
+                .Where(t => t.OrderId == orderId && t.Type == PaymentTransactionTypes.Refund && t.Status == PaymentTransactionStatuses.Pending)
+                .SumAsync(t => (decimal?)t.Amount, cancellationToken) ?? 0;
+            return Math.Max(0, totals.AmountPaid - totals.AmountRefunded - pendingRefunds);
+        }
+
+        // ---------- Card (provider) ----------
+
+        private const string CheckoutNote = "Card checkout ";
+
+        public async Task<PaymentResult> StartCardCheckoutAsync(int orderId, string successUrl, string cancelUrl, PaymentActor actor, CancellationToken cancellationToken = default)
+        {
+            if (!_gateway.IsConfigured) return PaymentResult.Fail("الدفع بالبطاقة غير متاح حالياً.");
+            var order = await _context.Orders.Include(o => o.PaymentTransactions).FirstOrDefaultAsync(o => o.OrderId == orderId, cancellationToken);
+            if (order == null) return PaymentResult.Fail("الطلب غير موجود.");
+            if (order.PaymentMethod != PaymentMethods.Card) return PaymentResult.Fail("هذا الطلب ليس بالدفع بالبطاقة.");
+
+            var now = DateTime.UtcNow;
+            if (order.PaymentStatus == PaymentStatuses.Failed)
+            {
+                var settings = await LoadSettingsAsync(cancellationToken);
+                order.PaymentExpiresAt = Handler(order.PaymentMethod).GetExpiry(now, settings);
+                Transition(order, PaymentStatuses.AwaitingPayment, actor, "Retry", now);
+            }
+            if (order.PaymentStatus != PaymentStatuses.AwaitingPayment)
+                return PaymentResult.Fail("لا يحتاج هذا الطلب إلى دفع.", conflict: true);
+            if (order.PaymentExpiresAt is { } expires && expires <= now)
+                return PaymentResult.Fail("انتهت مهلة الدفع لهذا الطلب.", conflict: true);
+
+            // One open checkout per order: close any earlier page first.
+            foreach (var open in order.PaymentTransactions.Where(t => t.Type == PaymentTransactionTypes.Charge && t.Status == PaymentTransactionStatuses.Pending).ToList())
+            {
+                if (!string.IsNullOrEmpty(open.ProviderReference)) await _gateway.ExpireCheckoutAsync(open.ProviderReference, cancellationToken);
+                open.Status = PaymentTransactionStatuses.Failed;
+                open.Notes = Trim($"{open.Notes} · replaced by a new checkout", 500);
+            }
+
+            CardSession session;
+            try
+            {
+                session = await _gateway.CreateCheckoutAsync(order.OrderId, order.OrderNumber, order.TotalAmount, order.CustomerEmail,
+                    order.PaymentExpiresAt ?? now.AddMinutes(30), successUrl, cancelUrl, cancellationToken);
+            }
+            catch (Exception ex) when (ex is Stripe.StripeException or HttpRequestException)
+            {
+                return PaymentResult.Fail("تعذر فتح صفحة الدفع الآن. حاول مرة أخرى بعد قليل.");
+            }
+
+            order.PaymentTransactions.Add(new PaymentTransaction
+            {
+                Type = PaymentTransactionTypes.Charge,
+                Method = PaymentMethods.Card,
+                Amount = order.TotalAmount,
+                Status = PaymentTransactionStatuses.Pending,
+                ProviderReference = session.SessionId,
+                Notes = CheckoutNote + session.SessionId,
+                CreatedAt = now
+            });
+            AddEvent(order, order.PaymentStatus, actor, "Card checkout opened", now);
+            var result = await SaveAsync(order, cancellationToken);
+            return result.Success ? result with { RedirectUrl = session.Url } : result;
+        }
+
+        public async Task<PaymentResult> CompleteCardCheckoutAsync(string sessionId, string? paymentIntentId, decimal amount, CancellationToken cancellationToken = default)
+        {
+            var note = CheckoutNote + sessionId;
+            var charge = await _context.PaymentTransactions
+                .FirstOrDefaultAsync(t => t.Type == PaymentTransactionTypes.Charge && (t.ProviderReference == sessionId || t.Notes!.StartsWith(note)), cancellationToken);
+            if (charge == null) return PaymentResult.Fail("Unknown checkout session.");
+            var order = await _context.Orders.FirstAsync(o => o.OrderId == charge.OrderId, cancellationToken);
+            if (charge.Status == PaymentTransactionStatuses.Succeeded) return PaymentResult.Ok(order); // duplicate delivery
+            if (amount != charge.Amount)
+                return PaymentResult.Fail($"Paid amount {amount} does not match the checkout amount {charge.Amount}.");
+
+            var now = DateTime.UtcNow;
+            charge.Status = PaymentTransactionStatuses.Succeeded;
+            charge.ProviderReference = Trim(paymentIntentId, 200) ?? sessionId;
+            charge.CreatedAt = now;
+            order.AmountPaid += amount;
+
+            if (PaymentStateMachine.CanTransition(order.PaymentStatus, PaymentStatuses.Paid))
+            {
+                order.PaidAt = now;
+                order.PaymentExpiresAt = null;
+                order.ReceiptIssuedAt ??= now;
+                Transition(order, PaymentStatuses.Paid, PaymentActor.Provider, $"Card payment {charge.ProviderReference}", now);
+                return await SaveAsync(order, cancellationToken);
+            }
+
+            // Paid after the order expired or was cancelled (or paid twice): give the money straight back.
+            AddEvent(order, order.PaymentStatus, PaymentActor.Provider, $"Late card payment {charge.ProviderReference} received; refunding automatically", now);
+            var saved = await SaveAsync(order, cancellationToken);
+            if (!saved.Success || paymentIntentId == null) return saved;
+            try
+            {
+                var refund = await _gateway.RefundAsync(paymentIntentId, amount, order.OrderId, "Order was no longer payable", cancellationToken);
+                order.PaymentTransactions.Add(new PaymentTransaction
+                {
+                    Type = PaymentTransactionTypes.Refund,
+                    Method = PaymentMethods.Card,
+                    Amount = amount,
+                    Status = refund.Succeeded ? PaymentTransactionStatuses.Succeeded : refund.Failed ? PaymentTransactionStatuses.Failed : PaymentTransactionStatuses.Pending,
+                    ProviderReference = refund.RefundId,
+                    Reason = "Automatic refund: order was no longer payable",
+                    CreatedAt = DateTime.UtcNow
+                });
+                if (refund.Succeeded) order.AmountRefunded += amount;
+            }
+            catch (Exception ex) when (ex is Stripe.StripeException or HttpRequestException)
+            {
+                AddEvent(order, order.PaymentStatus, PaymentActor.System, $"Automatic refund failed, refund {amount} by hand in the provider dashboard: {ex.Message}", DateTime.UtcNow);
+            }
+            return await SaveAsync(order, cancellationToken);
+        }
+
+        public async Task<PaymentResult> CardCheckoutEndedAsync(string sessionId, CancellationToken cancellationToken = default)
+        {
+            var charge = await _context.PaymentTransactions
+                .FirstOrDefaultAsync(t => t.Type == PaymentTransactionTypes.Charge && t.ProviderReference == sessionId, cancellationToken);
+            if (charge == null || charge.Status != PaymentTransactionStatuses.Pending) return PaymentResult.Fail("No open checkout.");
+            var order = await _context.Orders.FirstAsync(o => o.OrderId == charge.OrderId, cancellationToken);
+            charge.Status = PaymentTransactionStatuses.Failed;
+            charge.Notes = Trim($"{charge.Notes} · ended unpaid at the provider", 500);
+            return await SaveAsync(order, cancellationToken);
+        }
+
+        public async Task<PaymentResult> CompleteCardRefundAsync(string refundId, bool succeeded, bool failed, CancellationToken cancellationToken = default)
+        {
+            var refund = await _context.PaymentTransactions
+                .FirstOrDefaultAsync(t => t.Type == PaymentTransactionTypes.Refund && t.ProviderReference == refundId, cancellationToken);
+            if (refund == null) return PaymentResult.Fail("Unknown refund.");
+            var order = await _context.Orders.FirstAsync(o => o.OrderId == refund.OrderId, cancellationToken);
+            if (refund.Status != PaymentTransactionStatuses.Pending || (!succeeded && !failed)) return PaymentResult.Ok(order);
+
+            var now = DateTime.UtcNow;
+            if (failed)
+            {
+                refund.Status = PaymentTransactionStatuses.Failed;
+                AddEvent(order, order.PaymentStatus, PaymentActor.Provider, $"Card refund {refundId} failed", now);
+                return await SaveAsync(order, cancellationToken);
+            }
+
+            refund.Status = PaymentTransactionStatuses.Succeeded;
+            order.AmountRefunded += refund.Amount;
+            if (PaymentStateMachine.HoldsMoney(order.PaymentStatus))
+            {
+                var target = order.AmountRefunded >= order.AmountPaid ? PaymentStatuses.Refunded : PaymentStatuses.PartiallyRefunded;
+                Transition(order, target, PaymentActor.Provider, $"Card refund {refundId} completed ({refund.Amount})", now);
+            }
+            else
+            {
+                AddEvent(order, order.PaymentStatus, PaymentActor.Provider, $"Card refund {refundId} completed ({refund.Amount})", now);
+            }
+            return await SaveAsync(order, cancellationToken);
         }
 
         public static decimal VatIncluded(decimal total, decimal vatPercent) =>
@@ -292,6 +503,21 @@ namespace SouqSofra.Infrastructure.Payments
                 throw new InvalidOperationException($"Payment status change {from} -> {to} is not allowed.");
             order.PaymentStatus = to;
             AddEvent(order, from, actor, details, now, to);
+
+            var kind = to switch
+            {
+                PaymentStatuses.Paid => CustomerNoticeKinds.PaymentConfirmed,
+                PaymentStatuses.Expired => CustomerNoticeKinds.PaymentExpired,
+                PaymentStatuses.Refunded or PaymentStatuses.PartiallyRefunded => CustomerNoticeKinds.RefundIssued,
+                _ => null
+            };
+            if (kind != null) _pendingNotices.Add(new CustomerNotice(kind, order.OrderId));
+        }
+
+        private void FlushNotices()
+        {
+            foreach (var notice in _pendingNotices) _notifications.Enqueue(notice);
+            _pendingNotices.Clear();
         }
 
         private static void AddEvent(Order order, string? from, PaymentActor actor, string? details, DateTime now, string? to = null) =>
@@ -309,11 +535,13 @@ namespace SouqSofra.Infrastructure.Payments
             try
             {
                 await _context.SaveChangesAsync(cancellationToken);
+                FlushNotices();
                 return PaymentResult.Ok(order);
             }
             catch (DbUpdateConcurrencyException)
             {
                 _context.ChangeTracker.Clear();
+                _pendingNotices.Clear();
                 return PaymentResult.Fail("تم تعديل حالة الدفع لهذا الطلب في نفس الوقت. حدّث الصفحة وحاول مرة أخرى.", conflict: true);
             }
         }

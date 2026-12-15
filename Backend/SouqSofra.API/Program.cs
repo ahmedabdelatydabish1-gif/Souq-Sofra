@@ -130,6 +130,10 @@ builder.Services.AddScoped<IPaymentMethodHandler, CashPaymentHandler>();
 builder.Services.AddScoped<IPaymentMethodHandler, WhatsAppPaymentHandler>();
 builder.Services.AddScoped<IPaymentMethodHandler, CardPaymentHandler>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();
+builder.Services.AddSingleton<StripeCardGateway>();
+builder.Services.AddSingleton<ICardPaymentGateway>(services => services.GetRequiredService<StripeCardGateway>());
+builder.Services.AddSingleton<ICustomerNotificationQueue, CustomerNotificationQueue>();
+builder.Services.AddHostedService<CustomerEmailWorker>();
 builder.Services.AddHostedService<PaymentExpiryJob>();
 
 builder.Services.AddRateLimiter(options =>

@@ -45,7 +45,7 @@ namespace SouqSofra.API.Controllers
                 {
                     o.OrderId, o.OrderNumber, o.CustomerName, o.CustomerPhone, o.TotalAmount, o.VatAmount,
                     o.PaymentMethod, o.PaymentStatus, o.CashCollectionPoint, o.AmountPaid, o.AmountRefunded,
-                    o.PaymentExpiresAt, o.PaidAt, o.OrderStatus, o.CreatedAt
+                    o.PaymentExpiresAt, o.PaidAt, o.OrderStatus, o.CreatedAt, o.ViewToken, o.ReceiptIssuedAt
                 })
                 .FirstOrDefaultAsync();
             if (order == null) return NotFound(new { message = "الطلب غير موجود." });
@@ -71,7 +71,7 @@ namespace SouqSofra.API.Controllers
             return Ok(new
             {
                 order,
-                refundable = order.AmountPaid - order.AmountRefunded,
+                refundable = await _payments.RefundableAsync(orderId),
                 canExtend = order.PaymentStatus == PaymentStatuses.AwaitingPayment && !alreadyExtended,
                 transactions,
                 events

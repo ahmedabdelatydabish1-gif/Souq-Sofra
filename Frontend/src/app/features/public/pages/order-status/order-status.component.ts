@@ -44,6 +44,20 @@ type Tone = 'info' | 'success' | 'warning' | 'danger';
             </div>
           </div>
 
+          @if (showPayNow()) {
+            <button type="button" (click)="payByCard()" [disabled]="openingCard()" class="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#f58229] px-5 py-3 text-sm font-extrabold text-white shadow-lg transition hover:bg-[#e06f17] disabled:opacity-60">
+              <span aria-hidden="true">💳</span>{{ openingCard() ? language.t('جارٍ فتح صفحة الدفع…', 'Opening the payment page…') : o.paymentStatus === 'Failed' ? language.t('إعادة محاولة الدفع', 'Try paying again') : language.t('ادفع الآن', 'Pay now') }}
+            </button>
+            @if (cardError()) { <p class="mt-2 text-center text-xs font-bold text-rose-600">{{ cardError() }}</p> }
+            <p class="mt-2 text-center text-[11px] text-gray-500">{{ language.t('الدفع على صفحة آمنة لمزود الدفع. لا نستلم بيانات بطاقتك.', 'You pay on the payment provider\'s secure page. We never see your card details.') }}</p>
+          }
+
+          @if (o.amountPaid > 0) {
+            <a [routerLink]="['/order', o.orderId, 'receipt']" [queryParams]="{ t: token }" class="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-orange-200 bg-white px-5 py-2.5 text-sm font-extrabold text-orange-800 hover:bg-orange-50">
+              🧾 {{ language.t('الفاتورة الضريبية', 'Tax invoice') }}
+            </a>
+          }
+
           @if (showWhatsAppButton()) {
             <button type="button" (click)="openWhatsApp()" [disabled]="openingWhatsApp()" class="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#16834b] px-5 py-3 text-sm font-extrabold text-white shadow-lg transition hover:bg-[#116b3d] disabled:opacity-60">
               <span aria-hidden="true">💬</span>{{ o.paymentMethod === 'Cash' ? language.t('أرسل الطلب للمطعم على واتساب (اختياري)', 'Send the order to the restaurant on WhatsApp (optional)') : language.t('أرسل الطلب على واتساب لإتمام الدفع', 'Send the order on WhatsApp to pay') }}
@@ -110,11 +124,13 @@ export class OrderStatusComponent implements OnInit, OnDestroy {
   loading = signal(true);
   notFound = signal(false);
   openingWhatsApp = signal(false);
+  openingCard = signal(false);
+  cardError = signal('');
   private now = signal(Date.now());
   /** Server clock minus browser clock, so the countdown does not depend on the device time. */
   private clockOffset = 0;
   private orderId = 0;
-  private token = '';
+  token = '';
   private pollTimer?: ReturnType<typeof setTimeout>;
   private tickTimer?: ReturnType<typeof setInterval>;
 
@@ -137,6 +153,26 @@ export class OrderStatusComponent implements OnInit, OnDestroy {
     if (o.paymentMethod === 'WhatsApp') return o.paymentStatus === 'AwaitingPayment' || o.paymentStatus === 'Failed';
     return o.paymentMethod === 'Cash' && o.paymentStatus === 'Pending' && o.orderStatus === 'Pending';
   });
+
+  showPayNow = computed(() => {
+    const o = this.order();
+    return !!o && o.paymentMethod === 'Card' && (o.paymentStatus === 'AwaitingPayment' || o.paymentStatus === 'Failed');
+  });
+
+  payByCard() {
+    const o = this.order();
+    if (!o) return;
+    this.openingCard.set(true);
+    this.cardError.set('');
+    this.api.createCardSession(o.orderId, this.token).subscribe({
+      next: session => { window.location.href = session.url; },
+      error: err => {
+        this.openingCard.set(false);
+        this.cardError.set(this.language.isEnglish() ? 'Could not open the payment page. Please try again.' : (err?.error?.message || 'تعذر فتح صفحة الدفع. حاول مرة أخرى.'));
+        this.load();
+      }
+    });
+  }
 
   methodLabel = computed(() => {
     const o = this.order();

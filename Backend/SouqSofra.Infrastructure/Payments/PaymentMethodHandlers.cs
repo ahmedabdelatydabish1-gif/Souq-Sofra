@@ -48,17 +48,34 @@ namespace SouqSofra.Infrastructure.Payments
     }
 
     /// <summary>
-    /// Card payments are confirmed only by the provider webhook (Phase 2.1).
-    /// Until a provider is wired in, card refunds are refused rather than recorded falsely.
+    /// Card payments are confirmed only by the provider webhook. Refunds go back to the
+    /// original payment through the provider; they stay Pending until its webhook confirms them.
     /// </summary>
     public sealed class CardPaymentHandler : IPaymentMethodHandler
     {
+        private readonly ICardPaymentGateway _gateway;
+
+        public CardPaymentHandler(ICardPaymentGateway gateway) => _gateway = gateway;
+
         public string Method => PaymentMethods.Card;
         public string InitialStatus => PaymentStatuses.AwaitingPayment;
         public bool RequiresReferenceOnConfirm => true;
         public DateTime? GetExpiry(DateTime now, PaymentSettings settings) => now.AddMinutes(settings.CardTimeoutMinutes);
 
-        public Task<RefundOutcome> RefundAsync(Order order, decimal amount, string? reference, CancellationToken cancellationToken) =>
-            Task.FromResult(new RefundOutcome(false, PaymentTransactionStatuses.Failed, Error: "استرداد البطاقة غير متاح قبل ربط بوابة الدفع."));
+        public async Task<RefundOutcome> RefundAsync(Order order, decimal amount, string? reference, CancellationToken cancellationToken)
+        {
+            if (!_gateway.IsConfigured) return new RefundOutcome(false, PaymentTransactionStatuses.Failed, Error: "استرداد البطاقة غير متاح قبل ربط بوابة الدفع.");
+            if (string.IsNullOrWhiteSpace(reference)) return new RefundOutcome(false, PaymentTransactionStatuses.Failed, Error: "لا توجد دفعة بطاقة ناجحة لاستردادها.");
+            try
+            {
+                var refund = await _gateway.RefundAsync(reference, amount, order.OrderId, "Refund from admin", cancellationToken);
+                if (refund.Failed) return new RefundOutcome(false, PaymentTransactionStatuses.Failed, refund.RefundId, "رفضت بوابة الدفع عملية الاسترداد.");
+                return new RefundOutcome(true, refund.Succeeded ? PaymentTransactionStatuses.Succeeded : PaymentTransactionStatuses.Pending, refund.RefundId);
+            }
+            catch (Exception ex) when (ex is Stripe.StripeException or HttpRequestException)
+            {
+                return new RefundOutcome(false, PaymentTransactionStatuses.Failed, Error: $"تعذر الاسترداد عبر بوابة الدفع: {ex.Message}");
+            }
+        }
     }
 }
