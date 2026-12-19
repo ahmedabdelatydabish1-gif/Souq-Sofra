@@ -176,6 +176,12 @@ export interface AdminOrder {
   createdAt: string;
   items: OrderItem[];
   orderChannel: 'Website' | 'WhatsApp' | string;
+  paymentStatus?: 'Pending' | 'AwaitingPayment' | 'Paid' | 'Failed' | 'Expired' | 'Cancelled' | 'PartiallyRefunded' | 'Refunded' | string;
+  amountPaid?: number;
+  amountRefunded?: number;
+  paymentExpiresAt?: string | null;
+  cashCollectionPoint?: 'Branch' | 'Driver' | string | null;
+  paymentReference?: string | null;
 }
 
 export interface Branch {
@@ -201,6 +207,13 @@ export interface SiteSettings {
   MinOrderAmount?: string;
   WorkingHours?: string;
   VATPercentage?: string;
+  LegalBusinessName?: string;
+  LegalBusinessNameEn?: string;
+  TradeLicenseNumber?: string;
+  VatTrn?: string;
+  SupportEmail?: string;
+  SupportPhone?: string;
+  PoliciesLastUpdated?: string;
   [key: string]: string | undefined;
 }
 
@@ -299,4 +312,29 @@ export interface ProductReviewsSummary {
   averageRating: number;
   totalReviews: number;
   reviews: ProductReview[];
+}
+
+export type PaymentMethod = 'Card' | 'Cash' | 'WhatsApp';
+export type PaymentStatus = 'Pending' | 'AwaitingPayment' | 'Paid' | 'Failed' | 'Expired' | 'Cancelled' | 'PartiallyRefunded' | 'Refunded';
+
+/** Public order status (GET /api/orders/{id}/track?token=). */
+export interface OrderTracking {
+  orderId: number;
+  orderNumber: string;
+  createdAt: string;
+  orderStatus: string;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  paymentExpiresAt?: string | null;
+  cashCollectionPoint?: 'Branch' | 'Driver' | null;
+  deliveryAddress: string;
+  subTotal: number;
+  deliveryFee: number;
+  vatAmount: number;
+  totalAmount: number;
+  amountPaid: number;
+  amountRefunded: number;
+  items: { productNameAr: string; productNameEn: string; variantNameAr?: string; variantNameEn?: string; quantity: number; totalPrice: number; addons: { nameAr: string; nameEn: string; price: number }[] }[];
+  paymentTimeline: { status: PaymentStatus; at: string }[];
+  serverTime: string;
 }

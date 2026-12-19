@@ -1,7 +1,9 @@
+import { environment } from '../../../environments/environment';
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Observable, catchError, map, of, shareReplay, startWith, tap, throwError } from 'rxjs';
 import {
+  OrderTracking,
   Category,
   CategoryCreate,
   Product,
@@ -36,6 +38,13 @@ export interface OrderCreateResponse {
   orderId: number;
   orderNumber: string;
   total: number;
+  vatAmount?: number;
+  paymentMethod?: 'Card' | 'Cash' | 'WhatsApp';
+  paymentStatus?: string;
+  paymentExpiresAt?: string | null;
+  cashCollectionPoint?: 'Branch' | 'Driver' | null;
+  nextAction?: 'redirect' | 'whatsapp' | 'none';
+  viewToken?: string;
   message?: string;
 }
 
@@ -58,7 +67,7 @@ export interface SiteAnalytics {
 export class ApiService {
   private readonly http = inject(HttpClient);
   // Matches Backend/SouqSofra.API/Properties/launchSettings.json
-  private readonly apiUrl = 'http://localhost:2811/api';
+  private readonly apiUrl = `${environment.apiOrigin}/api`;
   private productsCache$: Observable<Product[]> | null = null;
   private productsCacheExpiresAt = 0;
   private readonly productsStorageKey = 'souq-sofra-products-cache-v1';
@@ -194,9 +203,44 @@ export class ApiService {
     return this.http.get<Product[]>(`${this.apiUrl}/products/best-selling`);
   }
 
-  createOrder(order: OrderCreate): Observable<OrderCreateResponse> {
-    const endpoint = order.orderChannel === 'WhatsApp' ? `${this.apiUrl}/orders/whatsapp` : `${this.apiUrl}/orders`;
-    return this.http.post<OrderCreateResponse>(endpoint, order);
+  /** Public order status for the customer. `token` is the order's viewToken. */
+  trackOrder(orderId: number, token: string): Observable<OrderTracking> {
+    return this.http.get<OrderTracking>(`${this.apiUrl}/orders/${orderId}/track`, { params: new HttpParams().set('token', token) });
+  }
+
+  /** Opens the card provider's secure payment page for an order. Returns its URL. */
+  createCardSession(orderId: number, token: string): Observable<{ url: string }> {
+    return this.http.post<{ url: string }>(`${this.apiUrl}/payments/${orderId}/card/session`, {}, { params: new HttpParams().set('token', token) });
+  }
+
+  /** VAT tax invoice (and credit notes) for a paid order. `token` is the order's viewToken. */
+  getOrderReceipt(orderId: number, token: string): Observable<any> {
+    return this.http.get(`${this.apiUrl}/orders/${orderId}/receipt`, { params: new HttpParams().set('token', token) });
+  }
+
+  /** Server-built WhatsApp message for a saved order. `token` is the order's viewToken. */
+  getOrderWhatsAppMessage(orderId: number, token: string, lang: 'ar' | 'en'): Observable<{ phone: string; message: string; url: string }> {
+    const params = new HttpParams().set('token', token).set('lang', lang);
+    return this.http.get<{ phone: string; message: string; url: string }>(`${this.apiUrl}/orders/${orderId}/whatsapp`, { params });
+  }
+
+  // ---- Staff payment actions (api/admin/payments) ----
+  getOrderPayment(orderId: number): Observable<any> { return this.http.get(`${this.apiUrl}/admin/payments/${orderId}`); }
+  getPaymentQueue(queue: 'whatsapp-awaiting' | 'cash-uncollected' | 'completed-unpaid' | 'failed'): Observable<any[]> { return this.http.get<any[]>(`${this.apiUrl}/admin/payments/queue/${queue}`); }
+  collectCash(orderId: number, amountReceived: number, notes?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/cash/collect`, { amountReceived, notes }); }
+  markCashNoShow(orderId: number, reason?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/cash/no-show`, { reason }); }
+  confirmManualPayment(orderId: number, reference: string, amount: number, notes?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/manual/confirm`, { reference, amount, notes }); }
+  rejectManualPayment(orderId: number, reason: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/manual/reject`, { reason }); }
+  retryPayment(orderId: number): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/retry`, {}); }
+  extendPayment(orderId: number, minutes = 30): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/extend`, { minutes }); }
+  refundPayment(orderId: number, amount: number, reason: string, reference?: string): Observable<any> { return this.http.post(`${this.apiUrl}/admin/payments/${orderId}/refund`, { amount, reason, reference }); }
+  getDailyPaymentsReport(date?: string): Observable<any> { return this.http.get(`${this.apiUrl}/admin/payments/reports/daily`, { params: date ? new HttpParams().set('date', date) : undefined }); }
+  getCashReport(date?: string): Observable<any> { return this.http.get(`${this.apiUrl}/admin/payments/reports/cash`, { params: date ? new HttpParams().set('date', date) : undefined }); }
+
+  /** `idempotencyKey` stops a double submission creating two orders; reuse it when retrying the same checkout. */
+  createOrder(order: OrderCreate, idempotencyKey?: string): Observable<OrderCreateResponse> {
+    const headers = idempotencyKey ? new HttpHeaders({ 'Idempotency-Key': idempotencyKey }) : undefined;
+    return this.http.post<OrderCreateResponse>(`${this.apiUrl}/orders`, order, { headers });
   }
 
   getBranches(): Observable<Branch[]> {

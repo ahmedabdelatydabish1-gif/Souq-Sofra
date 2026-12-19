@@ -1,6 +1,7 @@
+import { environment } from '../../../../../environments/environment';
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterModule } from '@angular/router';
+import { Router, RouterModule } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../../../core/services/api.service';
 import { CartService } from '../../../../core/services/cart.service';
@@ -11,6 +12,8 @@ import { LocationService } from '../../../../core/services/location.service';
 import { DEFAULT_DELIVERY_ZONES } from '../../../../core/data/default-delivery-zones';
 import { mergeDeliveryZones } from '../../../../core/utils/delivery-zone-settings';
 import { NotificationService } from '../../../../core/services/notification.service';
+import { RecentOrdersService } from '../../../../core/services/recent-orders.service';
+import { PaymentMethod } from '../../../../core/models/models';
 
 @Component({
   selector: 'app-cart-page',
@@ -154,6 +157,10 @@ import { NotificationService } from '../../../../core/services/notification.serv
                     <label class="block text-xs font-bold text-gray-700">{{ language.t('رقم الهاتف', 'Phone number') }} *
                       <input [(ngModel)]="customerPhone" name="orderCustomerPhone" required autocomplete="tel" type="tel" dir="ltr" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-3 text-left text-sm outline-none transition placeholder:text-gray-400 focus:border-primary focus:bg-white focus:ring-4 focus:ring-orange-100" [placeholder]="language.t('05xxxxxxxx', 'Phone number')">
                     </label>
+                    <label class="block text-xs font-bold text-gray-700">{{ language.t('البريد الإلكتروني (اختياري)', 'Email (optional)') }}
+                      <input [(ngModel)]="customerEmail" name="orderCustomerEmail" autocomplete="email" type="email" dir="ltr" maxlength="150" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-3 text-left text-sm outline-none transition placeholder:text-gray-400 focus:border-primary focus:bg-white focus:ring-4 focus:ring-orange-100" placeholder="name@example.com">
+                      <span class="mt-1 block text-[11px] font-normal text-gray-500">{{ language.t('نرسل عليه تأكيد الطلب والدفع والفاتورة.', 'We send your order, payment and invoice updates here.') }}</span>
+                    </label>
                     @if (deliveryType() === 'delivery') {
                       <label class="block text-xs font-bold text-gray-700">{{ language.t('الإمارة', 'Emirate') }} *
                         <select [(ngModel)]="selectedEmirate" name="deliveryEmirate" (ngModelChange)="onEmirateChange()" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3.5 py-3 text-sm outline-none transition focus:border-primary focus:ring-4 focus:ring-orange-100">
@@ -187,11 +194,31 @@ import { NotificationService } from '../../../../core/services/notification.serv
                     <label class="block text-xs font-bold text-gray-700">{{ language.t('ملاحظات إضافية', 'Additional notes') }} <span class="font-normal text-gray-400">({{ language.t('اختياري', 'optional') }})</span>
                       <textarea [(ngModel)]="customerNotes" name="orderNotes" rows="2" class="mt-1.5 w-full rounded-xl border border-gray-200 bg-gray-50/70 px-3.5 py-3 text-sm outline-none transition focus:border-primary focus:bg-white focus:ring-4 focus:ring-orange-100" [placeholder]="language.t('أي تفاصيل تحب تضيفها', 'Add any extra details')"></textarea>
                     </label>
-                    <p class="flex items-start gap-2 rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-[11px] leading-5 text-emerald-800"><span aria-hidden="true">✓</span>{{ language.t('الدفع نقداً عند الاستلام أو من الفرع. هتراجع الطلب على واتساب بعد التأكيد.', 'Pay cash on delivery or at the branch. Review your order on WhatsApp after confirming.') }}</p>
+                    <fieldset>
+                      <legend class="mb-2 flex w-full items-center justify-between text-xs font-bold text-gray-700">{{ language.t('طريقة الدفع', 'Payment method') }} *
+                        @if (!paymentMethod()) { <span class="rounded-full bg-rose-50 px-2.5 py-1 text-[10px] font-bold text-rose-600">{{ language.t('اختيار مطلوب', 'Required') }}</span> }
+                      </legend>
+                      <div class="grid gap-2">
+                        @for (method of enabledMethods(); track method) {
+                          <button type="button" (click)="paymentMethod.set(method)" [attr.aria-pressed]="paymentMethod() === method"
+                            [class.border-primary]="paymentMethod() === method" [class.bg-orange-50]="paymentMethod() === method" [class.ring-2]="paymentMethod() === method" [class.ring-orange-100]="paymentMethod() === method"
+                            class="flex items-start gap-3 rounded-2xl border border-gray-200 bg-white p-3.5 text-start transition hover:border-orange-200">
+                            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-lg" aria-hidden="true">{{ methodIcon(method) }}</span>
+                            <span><span class="block text-xs font-extrabold text-primaryDark">{{ methodTitle(method) }}</span><span class="mt-0.5 block text-[10px] leading-4 text-gray-500">{{ methodHint(method) }}</span></span>
+                          </button>
+                        }
+                      </div>
+                    </fieldset>
                     @if (errorMessage()) { <p role="alert" class="rounded-xl border border-rose-100 bg-rose-50 p-3 text-xs text-rose-700">{{ errorMessage() }}</p> }
                     <button type="button" (click)="buyNow()" [disabled]="isSubmitting()" class="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#16834b] px-5 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-900/15 transition hover:-translate-y-0.5 hover:bg-[#116b3d] active:translate-y-0 disabled:cursor-wait disabled:opacity-50">
-                      <span aria-hidden="true">☘</span>{{ isSubmitting() ? language.t('جارٍ تجهيز الطلب…', 'Preparing your order…') : language.t('تأكيد الطلب عبر واتساب', 'Confirm order via WhatsApp') }}
+                      <span aria-hidden="true">☘</span>{{ isSubmitting() ? language.t('جارٍ إرسال الطلب…', 'Placing your order…') : submitLabel() }}
                     </button>
+                    <p class="text-center text-[11px] leading-5 text-gray-500">
+                      {{ language.t('بتأكيد الطلب فإنك توافق على', 'By placing an order you agree to the') }}
+                      <a routerLink="/policies/terms" class="font-bold text-[#16834b] underline">{{ language.t('الشروط والأحكام', 'Terms & conditions') }}</a>
+                      {{ language.t('و', 'and') }}
+                      <a routerLink="/policies/refund" class="font-bold text-[#16834b] underline">{{ language.t('سياسة الاسترجاع', 'Refund policy') }}</a>.
+                    </p>
                   </div>
                 }
               </div>
@@ -206,6 +233,8 @@ export class CartPageComponent implements OnInit {
   cart = inject(CartService);
   private api = inject(ApiService);
   private notifications = inject(NotificationService);
+  private router = inject(Router);
+  private recentOrders = inject(RecentOrdersService);
   language = inject(LanguageService);
   locationService = inject(LocationService);
   readonly emirates = ['أبوظبي', 'دبي', 'الشارقة', 'عجمان', 'أم القيوين', 'رأس الخيمة', 'الفجيرة'];
@@ -227,12 +256,37 @@ export class CartPageComponent implements OnInit {
   longitude = signal<number | null>(null);
   customerName = '';
   customerPhone = '';
+  customerEmail = '';
   selectedEmirate = '';
   selectedZoneId = '';
   addressDetails = '';
   customerNotes = '';
+  /** One key per checkout attempt; reused on retry so the server never creates the order twice. */
+  private checkoutKey = '';
+
+  /** Same rule as the server: 05XXXXXXXX, 5XXXXXXXX, +9715XXXXXXXX or 009715XXXXXXXX. */
+  private isUaeMobile(value: string): boolean {
+    let digits = value.replace(/\D/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (digits.startsWith('971')) digits = digits.slice(3);
+    if (digits.startsWith('0')) digits = digits.slice(1);
+    return /^5\d{8}$/.test(digits);
+  }
+
+  /** Payment methods the restaurant has switched on (site setting `PaymentMethodsEnabled`; card stays off until the provider is connected). */
+  enabledMethods = signal<PaymentMethod[]>(['Cash', 'WhatsApp']);
+  paymentMethod = signal<PaymentMethod | null>(null);
 
   ngOnInit() {
+    this.api.getSettings().subscribe({ next: settings => {
+      const allowed: PaymentMethod[] = ['Card', 'Cash', 'WhatsApp'];
+      const cardReady = settings['CardPaymentsAvailable'] === 'true';
+      const configured = (settings['PaymentMethodsEnabled'] || 'Cash,WhatsApp')
+        .split(',').map(value => value.trim()).filter((value): value is PaymentMethod => allowed.includes(value as PaymentMethod))
+        .filter(value => value !== 'Card' || cardReady);
+      if (configured.length) this.enabledMethods.set(configured);
+      if (this.paymentMethod() && !configured.includes(this.paymentMethod()!)) this.paymentMethod.set(null);
+    }, error: () => {} });
     this.api.getDeliveryZones().subscribe({ next: zones => {
       this.zones.set(mergeDeliveryZones(zones));
       this.zonesLoading.set(false);
@@ -310,14 +364,15 @@ export class CartPageComponent implements OnInit {
     }
     if (!deliveryType) { this.showError(this.language.t('اختار توصيل أو استلام من الفرع أولاً.', 'Choose delivery or branch pickup first.')); return; }
     if (!name || !phone) { this.showError(this.language.t('اكتب اسم العميل ورقم الهاتف أولاً.', 'Enter your name and phone number first.')); return; }
+    if (!this.isUaeMobile(phone)) { this.showError(this.language.t('اكتب رقم جوال إماراتي صحيح مثل 05XXXXXXXX.', 'Enter a valid UAE mobile number, e.g. 05XXXXXXXX.')); return; }
     if (!this.cart.items().length) { this.showError(this.language.t('السلة فارغة.', 'Your cart is empty.')); return; }
     if (deliveryType === 'delivery' && this.zonesLoadError()) { this.showError(this.language.t('تعذر تحميل المناطق. حاول مرة أخرى بعد تحديث الصفحة.', 'Delivery areas failed to load. Refresh and try again.')); return; }
     if (deliveryType === 'delivery' && (!zone || this.latitude() === null || this.longitude() === null)) {
       this.showError(this.language.t('اختر الإمارة والمنطقة المتاحة وحدد عنوانك على الخريطة.', 'Choose an available emirate and area, then set your address on the map.')); return;
     }
 
-    const whatsappWindow = window.open('about:blank', '_blank');
-    if (!whatsappWindow) { this.showError(this.language.t('اسمح بفتح النوافذ المنبثقة لإكمال الطلب. لم يتم مسح السلة.', 'Allow pop-ups to continue. Your cart has not been cleared.')); return; }
+    const paymentMethod = this.paymentMethod();
+    if (!paymentMethod) { this.showError(this.language.t('اختر طريقة الدفع.', 'Choose a payment method.')); return; }
     this.isSubmitting.set(true);
     this.errorMessage.set('');
     const cartSnapshot = this.cart.items().map(item => ({
@@ -334,48 +389,70 @@ export class CartPageComponent implements OnInit {
     }));
     const savedLocation = this.locationService.selectedLocation();
     const address = deliveryType === 'pickup' ? 'استلام من الفرع' : [savedLocation, this.addressDetails.trim()].filter(Boolean).join(' - ');
+    if (!this.checkoutKey) this.checkoutKey = crypto.randomUUID();
     this.api.createOrder({
       customerName: name,
       customerPhone: phone,
+      customerEmail: this.customerEmail.trim() || undefined,
       deliveryAddress: address,
       branchId: 1,
       deliveryType,
       deliveryZoneId: zone?.id,
       deliveryLatitude: this.latitude() ?? undefined,
       deliveryLongitude: this.longitude() ?? undefined,
-      paymentMethod: 'CashOnDelivery',
+      paymentMethod,
       notes: [this.customerNotes.trim(), ...cartSnapshot.filter(item => item.instructions).map(item => `${item.name}: ${item.instructions}`)].filter(Boolean).join(' | ') || undefined,
-      orderChannel: 'WhatsApp',
+      orderChannel: paymentMethod === 'WhatsApp' ? 'WhatsApp' : 'Website',
       items: cartSnapshot.map(item => ({ productId: item.productId, variantId: item.variantId, quantity: item.quantity, unitPrice: item.unitPrice, addonIds: item.addonIds }))
-    }).subscribe({
+    }, this.checkoutKey).subscribe({
       next: order => {
-        const english = this.language.isEnglish();
-        const currency = english ? 'AED' : 'درهم';
-        const lines = cartSnapshot.map(item => {
-          const addons = item.addons.map(addon => `+ ${addon.name} (${addon.price} ${currency})`).join(english ? ', ' : '، ');
-          const notes = item.instructions ? `\n  ${english ? 'Note' : 'ملاحظة'}: ${item.instructions}` : '';
-          return `• ${item.name}${item.variant ? ` - ${item.variant}` : ''} × ${item.quantity} | ${item.totalPrice} ${currency}${addons ? `\n  ${english ? 'Extras' : 'الإضافات'}: ${addons}` : ''}${notes}`;
-        });
-        const fulfillment = deliveryType === 'pickup'
-          ? (english ? 'Fulfillment: Branch pickup' : 'طريقة الاستلام: استلام من الفرع')
-          : `${english ? 'Fulfillment: Delivery' : 'طريقة الاستلام: توصيل'}\n${english ? 'Emirate and area' : 'الإمارة والمنطقة'}: ${english ? this.emirateNameEn(zone!.emirate) : zone!.emirate} - ${this.zoneLabel(zone!)}\n${english ? 'Address' : 'العنوان'}: ${address}\n${english ? 'Map location' : 'الموقع على الخريطة'}: https://www.google.com/maps?q=${this.latitude()},${this.longitude()}\n${english ? 'Coordinates' : 'الإحداثيات'}: ${this.latitude()}, ${this.longitude()}\n${english ? 'Delivery fee' : 'رسوم التوصيل'}: ${zone!.fee} ${currency}`;
-        const message = [
-          english ? 'New order from Souq & Sofra' : 'طلب جديد من سوق وسفرة', `${english ? 'Order number' : 'رقم الطلب'}: ${order.orderNumber || order.orderId}`,
-          `${english ? 'Customer name' : 'اسم العميل'}: ${name}`, `${english ? 'Phone' : 'رقم الهاتف'}: ${phone}`, fulfillment,
-          `${english ? 'Payment method' : 'طريقة الدفع'}: ${english ? 'Cash' : 'نقداً عند الاستلام'}`, this.customerNotes.trim() ? `${english ? 'Notes' : 'ملاحظات'}: ${this.customerNotes.trim()}` : '',
-          '', english ? 'Items:' : 'المنتجات:', ...lines, '', `${english ? 'Total including delivery' : 'الإجمالي شامل التوصيل'}: ${order.total} ${currency}`
-        ].filter(Boolean).join('\n');
-        whatsappWindow.location.href = `https://wa.me/201001415548?text=${encodeURIComponent(message)}`;
+        // The cart is cleared only now that the server has saved the order.
         this.cart.clear();
+        this.checkoutKey = '';
         this.isSubmitting.set(false);
-        this.notifications.show(this.language.t(`تم حفظ الطلب رقم ${order.orderNumber || order.orderId} بنجاح.`, `Order ${order.orderNumber || order.orderId} was saved successfully.`), 'success');
+        if (!order.viewToken) {
+          this.notifications.show(this.language.t(`تم حفظ الطلب رقم ${order.orderNumber} بنجاح.`, `Order ${order.orderNumber} was saved successfully.`), 'success');
+          return;
+        }
+        this.recentOrders.add({ orderId: order.orderId, orderNumber: order.orderNumber, token: order.viewToken, createdAt: new Date().toISOString() });
+        if (order.nextAction === 'redirect') {
+          // Card: go straight to the provider's secure page. If that fails, the status page offers "Pay now".
+          const token = order.viewToken;
+          this.isSubmitting.set(true);
+          this.api.createCardSession(order.orderId, token).subscribe({
+            next: session => { window.location.href = session.url; },
+            error: () => { this.isSubmitting.set(false); this.router.navigate(['/order', order.orderId], { queryParams: { t: token } }); }
+          });
+          return;
+        }
+        this.router.navigate(['/order', order.orderId], { queryParams: { t: order.viewToken } });
       },
       error: (error) => {
-        whatsappWindow.close();
         this.isSubmitting.set(false);
         this.showError(this.language.isEnglish() ? 'The order could not be saved. Your cart is unchanged. Please try again.' : (error?.error?.message || 'تعذر حفظ الطلب على الخادم. بقيت السلة كما هي، حاول مرة أخرى.'));
       }
     });
+  }
+
+  methodIcon(method: PaymentMethod): string { return method === 'Card' ? '💳' : method === 'WhatsApp' ? '💬' : '💵'; }
+
+  methodTitle(method: PaymentMethod): string {
+    if (method === 'Card') return this.language.t('الدفع أونلاين بالبطاقة', 'Pay online by card');
+    if (method === 'WhatsApp') return this.language.t('الدفع عبر واتساب', 'Pay via WhatsApp');
+    return this.deliveryType() === 'pickup' ? this.language.t('الدفع نقداً في الفرع', 'Pay cash at the branch') : this.language.t('الدفع نقداً للمندوب', 'Pay the driver in cash');
+  }
+
+  methodHint(method: PaymentMethod): string {
+    if (method === 'Card') return this.language.t('فيزا وماستركارد وApple Pay عبر صفحة دفع آمنة.', 'Visa, Mastercard and Apple Pay on a secure payment page.');
+    if (method === 'WhatsApp') return this.language.t('أرسل الطلب على واتساب وسيرسل لك المطعم طريقة الدفع. يبدأ التجهيز بعد تأكيد الدفع.', 'Send the order on WhatsApp and the restaurant sends payment details. Preparation starts once payment is confirmed.');
+    return this.deliveryType() === 'pickup' ? this.language.t('ادفع عند استلام طلبك من الفرع.', 'Pay when you collect your order.') : this.language.t('ادفع للمندوب عند وصول الطلب.', 'Pay the driver when your order arrives.');
+  }
+
+  submitLabel(): string {
+    const method = this.paymentMethod();
+    if (method === 'Card') return this.language.t('متابعة إلى الدفع', 'Continue to payment');
+    if (method === 'WhatsApp') return this.language.t('تأكيد الطلب والدفع عبر واتساب', 'Place order and pay via WhatsApp');
+    return this.language.t('تأكيد الطلب', 'Place order');
   }
 
   addonsLabel(item: CartItem): string { return item.selectedAddons.map(addon => `${this.language.isEnglish() ? (addon.nameEn || addon.nameAr) : addon.nameAr} (+${addon.price})`).join(this.language.isEnglish() ? ', ' : '، '); }
@@ -385,6 +462,6 @@ export class CartPageComponent implements OnInit {
   imageUrl(url?: string): string {
     if (!url) return 'assets/MAIN.jpg';
     if (/^https?:\/\//i.test(url) || url.startsWith('assets/')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 }

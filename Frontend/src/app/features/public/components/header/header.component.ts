@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { Component, effect, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterModule, Router } from '@angular/router';
@@ -306,7 +307,7 @@ export class HeaderComponent implements OnInit {
   private resolveImage(url?: string) {
     if (!url) return 'assets/MAIN.jpg';
     if (/^https?:\/\//i.test(url) || url.startsWith('assets/')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 
   private syncFromService() {

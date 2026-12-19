@@ -1,3 +1,4 @@
+import { environment } from '../environments/environment';
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NavigationEnd, RouterOutlet, Router, RouterModule } from '@angular/router';
@@ -79,9 +80,20 @@ import { NotificationHostComponent } from './core/components/notification-host.c
             </div>
           </div>
 
+          <nav class="flex flex-wrap justify-center gap-x-5 gap-y-2 border-b border-white/10 py-5 text-xs text-white/70 md:justify-start" [attr.aria-label]="language.t('السياسات', 'Policies')">
+            <a routerLink="/policies/refund" class="transition hover:text-white">{{ language.t('الاسترجاع والإلغاء', 'Refund & cancellation') }}</a>
+            <a routerLink="/policies/delivery" class="transition hover:text-white">{{ language.t('التوصيل والاستلام', 'Delivery & pickup') }}</a>
+            <a routerLink="/policies/terms" class="transition hover:text-white">{{ language.t('الشروط والأحكام', 'Terms & conditions') }}</a>
+            <a routerLink="/policies/privacy" class="transition hover:text-white">{{ language.t('سياسة الخصوصية', 'Privacy policy') }}</a>
+          </nav>
+
           <div class="flex flex-col items-center justify-between gap-3 pt-6 text-center text-xs text-white/50 md:flex-row md:text-start">
-            <span>{{ language.t('جميع الحقوق محفوظة © سوق وسفرة 2026', '© 2026 Souq & Sofra. All rights reserved.') }}</span>
-            <span>Souq & Sofra · Good Food, Good Mood</span>
+            <span>© 2026 {{ language.isEnglish() ? (legalName() || 'Souq & Sofra') : (legalNameAr() || 'سوق وسفرة') }}. {{ language.t('جميع الحقوق محفوظة', 'All rights reserved.') }}</span>
+            <span>
+              @if (vatTrn()) { <span dir="ltr">TRN {{ vatTrn() }}</span> · }
+              @if (tradeLicense()) { <span>{{ language.t('رخصة تجارية', 'Trade license') }} <span dir="ltr">{{ tradeLicense() }}</span></span> · }
+              Souq & Sofra · Good Food, Good Mood
+            </span>
           </div>
         </div>
       </footer>
@@ -94,6 +106,10 @@ export class AppComponent implements OnInit {
   logoUrl = signal('assets/MAIN.jpg');
   announcement = signal('');
   announcementEn = signal('');
+  legalName = signal('');
+  legalNameAr = signal('');
+  vatTrn = signal('');
+  tradeLicense = signal('');
   ngOnInit() {
     this.trackPageView(this.router.url);
     this.router.events.subscribe(event => {
@@ -101,9 +117,13 @@ export class AppComponent implements OnInit {
     });
     this.api.getSettings().subscribe({ next: settings => {
       const value = settings['StoreLogo'];
-      if (value) this.logoUrl.set(/^https?:\/\//i.test(value) || value.startsWith('assets/') ? value : `http://localhost:2811${value.startsWith('/') ? value : `/${value}`}`);
+      if (value) this.logoUrl.set(/^https?:\/\//i.test(value) || value.startsWith('assets/') ? value : `${environment.apiOrigin}${value.startsWith('/') ? value : `/${value}`}`);
       this.announcement.set(settings['Announcement'] || '');
       this.announcementEn.set(settings['AnnouncementEn'] || '');
+      this.legalName.set(settings['LegalBusinessNameEn'] || '');
+      this.legalNameAr.set(settings['LegalBusinessName'] || '');
+      this.vatTrn.set(settings['VatTrn'] || '');
+      this.tradeLicense.set(settings['TradeLicenseNumber'] || '');
     }, error: () => {} });
   }
   private router = inject(Router);

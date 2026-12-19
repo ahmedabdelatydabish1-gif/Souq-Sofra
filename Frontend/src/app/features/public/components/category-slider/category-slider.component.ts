@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { Component, Input, Output, EventEmitter, ViewChild, ElementRef, AfterViewInit, OnChanges, SimpleChanges, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
@@ -226,7 +227,7 @@ export class CategorySliderComponent implements AfterViewInit, OnChanges {
     if (url.startsWith('assets/')) {
       return url;
     }
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 
   onImageError(event: Event, cat: Category) {

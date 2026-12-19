@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { Component, HostListener, inject, signal, computed, OnInit } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { CommonModule } from '@angular/common';
@@ -486,7 +487,7 @@ export class HomeComponent implements OnInit {
   resolveMediaUrl(url?: string): string {
     if (!url) return 'https://api.dicebear.com/7.x/avataaars/svg?seed=sofra&backgroundColor=b6e3f4';
     if (/^https?:\/\//i.test(url) || url.startsWith('assets/') || url.startsWith('data:')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 
   ngOnInit() {
@@ -499,7 +500,7 @@ export class HomeComponent implements OnInit {
         const url = settings[`PromoBanner${index}`];
         if (!url && countSetting === undefined) return index === 1 ? 'assets/morein-banner-1.png' : 'assets/morein-banner-2.jpg';
         if (!url) return '';
-        return /^https?:\/\//i.test(url) || url.startsWith('assets/') ? url : `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+        return /^https?:\/\//i.test(url) || url.startsWith('assets/') ? url : `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
       }).filter(Boolean);
     }, error: () => {} });
     this.api.getCategories().subscribe({

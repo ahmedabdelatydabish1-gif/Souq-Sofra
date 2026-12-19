@@ -12,7 +12,21 @@ namespace SouqSofra.Domain.Entities
         public decimal SubTotal { get; set; }
         public decimal DeliveryFee { get; set; } = 10;
         public decimal TotalAmount { get; set; }
-        public string PaymentMethod { get; set; } = "CashOnDelivery";
+        public string PaymentMethod { get; set; } = PaymentMethods.Cash;
+        public string PaymentStatus { get; set; } = PaymentStatuses.Pending;
+        /// <summary>Cash orders only: Branch (pickup) or Driver (delivery).</summary>
+        public string? CashCollectionPoint { get; set; }
+        public decimal AmountPaid { get; set; }
+        public decimal AmountRefunded { get; set; }
+        public DateTime? PaymentExpiresAt { get; set; }
+        public DateTime? PaidAt { get; set; }
+        /// <summary>VAT included in <see cref="TotalAmount"/> (prices are VAT-inclusive).</summary>
+        public decimal VatAmount { get; set; }
+        public DateTime? ReceiptIssuedAt { get; set; }
+        /// <summary>Random secret that lets the customer view this order without logging in.</summary>
+        public string ViewToken { get; set; } = string.Empty;
+        /// <summary>Client-supplied key that stops a double submission creating two orders.</summary>
+        public string? IdempotencyKey { get; set; }
         public string OrderStatus { get; set; } = "Pending";
         public string OrderChannel { get; set; } = "Website";
         public string? Notes { get; set; }
@@ -20,6 +34,8 @@ namespace SouqSofra.Domain.Entities
 
         public Branch? Branch { get; set; }
         public ICollection<OrderItem> Items { get; set; } = new List<OrderItem>();
+        public ICollection<PaymentTransaction> PaymentTransactions { get; set; } = new List<PaymentTransaction>();
+        public ICollection<PaymentEvent> PaymentEvents { get; set; } = new List<PaymentEvent>();
     }
 
     public class OrderItem

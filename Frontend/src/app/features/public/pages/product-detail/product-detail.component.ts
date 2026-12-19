@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { Component, computed, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -364,7 +365,7 @@ export class ProductDetailComponent implements OnInit {
     });
   }
 
-  imageUrl(url?: string) { if (!url) return 'assets/MAIN.jpg'; return /^https?:\/\//i.test(url) || url.startsWith('assets/') ? url : `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`; }
+  imageUrl(url?: string) { if (!url) return 'assets/MAIN.jpg'; return /^https?:\/\//i.test(url) || url.startsWith('assets/') ? url : `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`; }
   decreaseQuantity() { this.quantity.update(value => Math.max(1, value - 1)); }
   increaseQuantity() { this.quantity.update(value => value + 1); }
   isAddonSelected(addon: ProductAddon) { return this.selectedAddons().some(item => item.addonId === addon.addonId); }

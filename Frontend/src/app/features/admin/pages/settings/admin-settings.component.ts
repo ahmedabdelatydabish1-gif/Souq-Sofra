@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { LanguageService } from '../../../../core/services/language.service';
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -53,6 +54,40 @@ type HeroSlide = { image: string; title: string; titleEn: string; subtitle: stri
         }
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+
+          <!-- Payment settings -->
+          <div class="bg-white p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-xs space-y-5 lg:col-span-2">
+            <div class="border-b border-gray-100 pb-4">
+              <h2 class="text-base font-bold font-baloo text-gray-800">{{ language.t('إعدادات الدفع', 'Payment settings') }}</h2>
+              <p class="mt-1 text-[11px] text-gray-500">{{ language.t('طرق الدفع المتاحة للعملاء ومهلة الدفع وحد الطلب النقدي.', 'Which payment methods customers see, payment time limits, and the cash order limit.') }}</p>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-3">
+              @for (m of paymentMethodOptions; track m.key) {
+                <label class="flex items-start gap-3 rounded-2xl border p-4 text-xs" [class.border-primary]="isPaymentMethodEnabled(m.key)" [class.bg-orange-50]="isPaymentMethodEnabled(m.key)" [class.border-gray-200]="!isPaymentMethodEnabled(m.key)" [class.opacity-60]="m.key === 'Card' && !cardAvailable()">
+                  <input type="checkbox" class="mt-0.5 h-4 w-4 accent-orange-600" [checked]="isPaymentMethodEnabled(m.key)" [disabled]="m.key === 'Card' && !cardAvailable() && !isPaymentMethodEnabled('Card')" (change)="togglePaymentMethod(m.key, $any($event.target).checked)">
+                  <span><b class="block text-sm text-gray-800">{{ language.t(m.ar, m.en) }}</b><span class="text-gray-500">{{ language.t(m.noteAr, m.noteEn) }}</span></span>
+                </label>
+              }
+            </div>
+            @if (!cardAvailable()) {
+              <p class="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">{{ language.t('الدفع بالبطاقة غير متاح بعد: يجب إضافة مفاتيح Stripe على الخادم (انظر docs/PAYMENT_SETUP.md).', 'Card payments are not available yet: add the Stripe keys on the server (see docs/PAYMENT_SETUP.md).') }}</p>
+            }
+            @if (!enabledPaymentMethods().length) {
+              <p class="rounded-xl bg-rose-50 p-3 text-xs font-bold text-rose-700">{{ language.t('يجب تفعيل طريقة دفع واحدة على الأقل.', 'Turn on at least one payment method.') }}</p>
+            }
+            <div class="grid gap-4 text-xs sm:grid-cols-3">
+              <label class="block font-bold text-gray-700">{{ language.t('مهلة دفع واتساب (دقيقة)', 'WhatsApp payment time limit (minutes)') }}
+                <input type="number" min="5" max="1440" [(ngModel)]="settings['WhatsAppPaymentTimeoutMinutes']" name="whatsAppTimeout" placeholder="60" dir="ltr" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-gray-200 font-normal focus:outline-none focus:border-primary">
+              </label>
+              <label class="block font-bold text-gray-700">{{ language.t('مهلة دفع البطاقة (دقيقة)', 'Card payment time limit (minutes)') }}
+                <input type="number" min="5" max="1440" [(ngModel)]="settings['CardPaymentTimeoutMinutes']" name="cardTimeout" placeholder="30" dir="ltr" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-gray-200 font-normal focus:outline-none focus:border-primary">
+              </label>
+              <label class="block font-bold text-gray-700">{{ language.t('الحد الأقصى للطلب النقدي (درهم)', 'Maximum cash order (AED)') }}
+                <input type="number" min="0" step="0.01" [(ngModel)]="settings['CashMaxOrderAmount']" name="cashMax" [placeholder]="language.t('بدون حد', 'No limit')" dir="ltr" class="mt-1 w-full px-4 py-2.5 rounded-xl border border-gray-200 font-normal focus:outline-none focus:border-primary">
+              </label>
+            </div>
+            <p class="text-[11px] text-gray-500">{{ language.t('رقم واتساب الطلبات هو رقم الواتساب في إعدادات الواجهة أدناه. اترك حد النقد فارغًا لإلغائه.', 'WhatsApp orders go to the WhatsApp number in the storefront settings below. Leave the cash maximum empty for no limit.') }}</p>
+          </div>
 
           <!-- General Store Configuration -->
           <div class="bg-white p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-xs space-y-6">
@@ -132,6 +167,55 @@ type HeroSlide = { image: string; title: string; titleEn: string; subtitle: stri
                   name="vat"
                   placeholder="5%"
                   class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary dir-ltr text-right">
+              </div>
+            </div>
+          </div>
+
+          <!-- Legal & business information (shown in footer and policy pages) -->
+          <div class="bg-white p-6 sm:p-8 rounded-3xl border border-gray-100 shadow-xs space-y-5">
+            <div class="border-b border-gray-100 pb-4">
+              <h2 class="text-base font-bold font-baloo text-gray-800">{{ language.t('الهوية القانونية وبيانات النشاط', 'Legal & business information') }}</h2>
+              <p class="text-[11px] text-gray-400">{{ language.t('تظهر في تذييل الموقع وصفحات السياسات، وتطلبها بوابات الدفع قبل الموافقة.', 'Shown in the footer and policy pages. Payment providers require these before approval.') }}</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('الاسم القانوني بالعربية', 'Legal name (Arabic)') }}</label>
+                <input type="text" [(ngModel)]="settings.LegalBusinessName" name="legalName" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('الاسم القانوني بالإنجليزية', 'Legal name (English)') }}</label>
+                <input type="text" dir="ltr" [(ngModel)]="settings.LegalBusinessNameEn" name="legalNameEn" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('رقم الرخصة التجارية', 'Trade license number') }}</label>
+                <input type="text" dir="ltr" [(ngModel)]="settings.TradeLicenseNumber" name="tradeLicense" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('الرقم الضريبي (TRN)', 'VAT registration number (TRN)') }}</label>
+                <input type="text" dir="ltr" inputmode="numeric" maxlength="15" [(ngModel)]="settings.VatTrn" name="vatTrn" placeholder="100XXXXXXXXXXXX" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+                <p class="mt-1 text-[10px] text-gray-400">{{ language.t('15 رقماً. اتركه فارغاً إن لم يكن المطعم مسجلاً في الضريبة.', '15 digits. Leave empty if the restaurant is not VAT-registered.') }}</p>
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('بريد الدعم', 'Support email') }}</label>
+                <input type="email" dir="ltr" [(ngModel)]="settings.SupportEmail" name="supportEmail" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('هاتف الدعم', 'Support phone') }}</label>
+                <input type="text" dir="ltr" [(ngModel)]="settings.SupportPhone" name="supportPhone" placeholder="+971 2 633 3136" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ language.t('تاريخ آخر تحديث للسياسات', 'Policies last updated') }}</label>
+                <input type="date" dir="ltr" [(ngModel)]="settings.PoliciesLastUpdated" name="policiesUpdated" class="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-primary">
+              </div>
+              <div class="sm:col-span-2 rounded-2xl bg-orange-50/60 p-3 text-[11px] text-orange-900">
+                {{ language.t('رقم الواتساب أعلاه يُستخدم لإرسال الطلبات. استخدم رقم واتساب أعمال إماراتي بصيغة ‎+971 5X XXX XXXX.', 'The WhatsApp number above receives orders. Use a UAE WhatsApp Business number in the format +971 5X XXX XXXX.') }}
+                <span class="mt-1 block">{{ language.t('صفحات السياسات:', 'Policy pages:') }}
+                  <a routerLink="/policies/refund" target="_blank" class="font-bold underline">{{ language.t('الاسترجاع', 'Refund') }}</a> ·
+                  <a routerLink="/policies/delivery" target="_blank" class="font-bold underline">{{ language.t('التوصيل', 'Delivery') }}</a> ·
+                  <a routerLink="/policies/terms" target="_blank" class="font-bold underline">{{ language.t('الشروط', 'Terms') }}</a> ·
+                  <a routerLink="/policies/privacy" target="_blank" class="font-bold underline">{{ language.t('الخصوصية', 'Privacy') }}</a>
+                </span>
+                <span class="mt-1 block font-bold">{{ language.t('نصوص السياسات نموذج مبدئي، ويجب مراجعتها من المالك أو مستشار قانوني قبل تفعيل الدفع.', 'The policy texts are a starting template; the owner or a legal adviser must review them before payments go live.') }}</span>
               </div>
             </div>
           </div>
@@ -426,7 +510,7 @@ export class AdminSettingsComponent implements OnInit {
 
   private imageUrl(url: string): string {
     if (/^https?:\/\//i.test(url) || url.startsWith('assets/')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 
   updateHeroSlide(index: number, key: keyof HeroSlide, value: string) {
@@ -674,13 +758,38 @@ export class AdminSettingsComponent implements OnInit {
     });
   }
 
+  readonly paymentMethodOptions = [
+    { key: 'Cash', ar: 'نقدًا', en: 'Cash', noteAr: 'في الفرع عند الاستلام أو للسائق عند التوصيل.', noteEn: 'At the branch for pickup, or to the driver on delivery.' },
+    { key: 'WhatsApp', ar: 'واتساب', en: 'WhatsApp', noteAr: 'يرسل العميل الطلب ويؤكد الموظف الدفع يدويًا.', noteEn: 'The customer sends the order; staff confirm payment by hand.' },
+    { key: 'Card', ar: 'بطاقة', en: 'Card', noteAr: 'فيزا وماستركارد وApple Pay وGoogle Pay عبر Stripe.', noteEn: 'Visa, Mastercard, Apple Pay and Google Pay through Stripe.' }
+  ];
+
+  /** Set by the server: true only when the Stripe keys are configured. */
+  cardAvailable(): boolean { return this.settings['CardPaymentsAvailable'] === 'true'; }
+
+  enabledPaymentMethods(): string[] {
+    const value = this.settings['PaymentMethodsEnabled'] ?? 'Cash,WhatsApp';
+    return value.split(',').map(m => m.trim()).filter(Boolean);
+  }
+
+  isPaymentMethodEnabled(method: string): boolean { return this.enabledPaymentMethods().includes(method); }
+
+  togglePaymentMethod(method: string, enabled: boolean) {
+    const current = this.enabledPaymentMethods().filter(m => m !== method);
+    this.settings['PaymentMethodsEnabled'] = (enabled ? [...current, method] : current).join(',');
+  }
+
   saveSettings() {
+    if (!this.enabledPaymentMethods().length) {
+      this.showFeedback(this.language.t('يجب تفعيل طريقة دفع واحدة على الأقل.', 'Turn on at least one payment method.'), 'error');
+      return;
+    }
     this.isSaving.set(true);
 
     this.syncHeroSlidesToSettings();
     const settingsToSave = Object.fromEntries(
-      Object.entries(this.settings).filter(([key, value]) => key !== 'DeliveryFee' && key !== 'DeliveryZones' && !key.startsWith('DeliveryZonesChunk') && value !== undefined)
-        .map(([key, value]) => [key, String(value)])
+      Object.entries(this.settings).filter(([key, value]) => key !== 'CardPaymentsAvailable' && key !== 'DeliveryFee' && key !== 'DeliveryZones' && !key.startsWith('DeliveryZonesChunk') && value !== undefined)
+        .map(([key, value]) => [key, value === null ? "" : String(value)])
     );
 
     this.api.updateSettings(settingsToSave).subscribe({

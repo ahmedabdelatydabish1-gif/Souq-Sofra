@@ -42,7 +42,7 @@ namespace SouqSofra.API.Controllers
 
             var role = RoleName(user.RoleId);
             var tokenHandler = new JwtSecurityTokenHandler();
-            var key = Encoding.UTF8.GetBytes(_configuration["Jwt:Key"] ?? "SouqSofra_SuperSecret_Jwt_SecurityKey_2026_AbuDhabi_Dubai_UAE_123456789!");
+            var key = Encoding.UTF8.GetBytes(_configuration["Jwt:Key"]!);
             var expiryDays = int.TryParse(_configuration["Jwt:ExpiryInDays"], out int days) ? days : 7;
             var expires = DateTime.UtcNow.AddDays(expiryDays);
 

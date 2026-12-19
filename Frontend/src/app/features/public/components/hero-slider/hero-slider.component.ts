@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { LanguageService } from '../../../../core/services/language.service';
 import { ApiService } from '../../../../core/services/api.service';
@@ -94,7 +95,7 @@ export class HeroSliderComponent implements OnInit, OnDestroy {
 
   private imageUrl(url: string): string {
     if (/^https?:\/\//i.test(url) || url.startsWith('assets/')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
   ngOnDestroy() { if (this.timer) clearInterval(this.timer); }
   next() {

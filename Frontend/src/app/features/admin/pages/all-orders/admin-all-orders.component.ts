@@ -5,11 +5,13 @@ import { AdminOrder } from '../../../../core/models/models';
 import { ApiService } from '../../../../core/services/api.service';
 import { LanguageService } from '../../../../core/services/language.service';
 import { AdminSidebarComponent } from '../../components/admin-sidebar/admin-sidebar.component';
+import { PaymentPanelComponent } from '../../shared/payment-panel.component';
+import { PAYMENT_METHOD_OPTIONS, PAYMENT_STATUS_OPTIONS, needsPaymentAction, normalizeMethod, paymentMethodClass, paymentMethodLabel, paymentStatusClass, paymentStatusLabel } from '../../shared/payment-labels';
 
 @Component({
   selector: 'app-admin-all-orders',
   standalone: true,
-  imports: [CommonModule, FormsModule, AdminSidebarComponent],
+  imports: [CommonModule, FormsModule, AdminSidebarComponent, PaymentPanelComponent],
   template: `
     <div class="min-h-screen bg-[#f7f8fa] font-cairo" [attr.dir]="language.isEnglish() ? 'ltr' : 'rtl'">
       <app-admin-sidebar />
@@ -50,7 +52,7 @@ import { AdminSidebarComponent } from '../../components/admin-sidebar/admin-side
               {{ language.t('مسح الفلاتر', 'Clear filters') }}
             </button>
           </div>
-          <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(260px,1.6fr)_minmax(150px,.7fr)_minmax(150px,.7fr)]">
+          <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(240px,1.4fr)_repeat(4,minmax(140px,.7fr))]">
             <label class="block">
               <span class="mb-1.5 block text-xs font-bold text-slate-600">{{ language.t('بحث سريع', 'Quick search') }}</span>
               <div class="relative">
@@ -65,6 +67,21 @@ import { AdminSidebarComponent } from '../../components/admin-sidebar/admin-side
             <label class="block">
               <span class="mb-1.5 block text-xs font-bold text-slate-600">{{ language.t('إلى تاريخ', 'To date') }}</span>
               <input type="date" [ngModel]="dateTo()" (ngModelChange)="updateDateTo($event || '')" [min]="dateFrom() || null" class="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none transition focus:border-orange-400 focus:bg-white focus:ring-4 focus:ring-orange-100" />
+            </label>
+            <label class="block">
+              <span class="mb-1.5 block text-xs font-bold text-slate-600">{{ language.t('طريقة الدفع', 'Payment method') }}</span>
+              <select [ngModel]="paymentMethodFilter()" (ngModelChange)="paymentMethodFilter.set($event); currentPage.set(1)" class="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-orange-400 focus:bg-white">
+                <option value="">{{ language.t('الكل', 'All') }}</option>
+                @for (m of methodOptions; track m) { <option [value]="m">{{ methodLabel(m) }}</option> }
+              </select>
+            </label>
+            <label class="block">
+              <span class="mb-1.5 block text-xs font-bold text-slate-600">{{ language.t('حالة الدفع', 'Payment status') }}</span>
+              <select [ngModel]="paymentStatusFilter()" (ngModelChange)="paymentStatusFilter.set($event); currentPage.set(1)" class="min-h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700 outline-none focus:border-orange-400 focus:bg-white">
+                <option value="">{{ language.t('الكل', 'All') }}</option>
+                <option value="NEEDS_ACTION">⚠ {{ language.t('يحتاج إجراء', 'Needs action') }}</option>
+                @for (st of statusOptions; track st) { <option [value]="st">{{ paymentStatusText(st) }}</option> }
+              </select>
             </label>
           </div>
           @if (dateFrom() && dateTo() && dateFrom() > dateTo()) {
@@ -93,13 +110,14 @@ import { AdminSidebarComponent } from '../../components/admin-sidebar/admin-side
                   <th class="px-4 py-3.5">{{ language.t('العميل', 'Customer') }}</th>
                   <th class="px-4 py-3.5">{{ language.t('قناة الطلب', 'Channel') }}</th>
                   <th class="px-4 py-3.5">{{ language.t('الإجمالي', 'Total') }}</th>
+                  <th class="px-4 py-3.5">{{ language.t('الدفع', 'Payment') }}</th>
                   <th class="px-4 py-3.5">{{ language.t('الحالة', 'Status') }}</th>
                   <th class="px-4 py-3.5 text-center">{{ language.t('التفاصيل', 'Details') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
                 @if (isLoading() && !orders().length) {
-                  <tr><td colspan="6" class="px-4 py-16 text-center text-sm text-slate-400"><span class="mb-3 inline-block h-7 w-7 animate-spin rounded-full border-2 border-orange-200 border-t-orange-600 align-middle"></span><br />{{ language.t('نحمّل الطلبات الآن...', 'Loading your orders...') }}</td></tr>
+                  <tr><td colspan="7" class="px-4 py-16 text-center text-sm text-slate-400"><span class="mb-3 inline-block h-7 w-7 animate-spin rounded-full border-2 border-orange-200 border-t-orange-600 align-middle"></span><br />{{ language.t('نحمّل الطلبات الآن...', 'Loading your orders...') }}</td></tr>
                 } @else {
                   @for (order of pagedOrders(); track order.orderId) {
                     <tr class="transition hover:bg-orange-50/40">
@@ -107,12 +125,13 @@ import { AdminSidebarComponent } from '../../components/admin-sidebar/admin-side
                       <td class="px-4 py-4"><span class="block font-bold text-slate-800">{{ order.customerName }}</span><span class="mt-1 block text-xs text-slate-500" dir="ltr">{{ order.customerPhone }}</span></td>
                       <td class="px-4 py-4"><span [class]="order.orderChannel === 'WhatsApp' ? 'bg-green-50 text-green-700' : 'bg-blue-50 text-blue-700'" class="rounded-full px-2.5 py-1 text-[11px] font-bold">{{ language.t(order.orderChannel === 'WhatsApp' ? 'واتساب' : 'الموقع', order.orderChannel === 'WhatsApp' ? 'WhatsApp' : 'Website') }}</span></td>
                       <td class="px-4 py-4 font-black text-orange-800">{{ order.totalAmount }} {{ language.isEnglish() ? 'AED' : 'درهم' }}</td>
+                      <td class="px-4 py-4"><div class="flex flex-col items-start gap-1"><span [class]="methodClass(order.paymentMethod)" class="rounded-full px-2.5 py-0.5 text-[11px] font-bold">{{ methodLabel(order.paymentMethod) }}</span><span [class]="paymentStatusCss(order.paymentStatus)" class="rounded-full px-2.5 py-0.5 text-[11px] font-bold">{{ paymentStatusText(order.paymentStatus) }}</span></div></td>
                       <td class="px-4 py-4"><span [class]="statusClass(order.orderStatus)" class="inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold">{{ statusLabel(order.orderStatus) }}</span></td>
                       <td class="px-4 py-4 text-center"><button type="button" (click)="selectedOrder.set(order)" class="rounded-lg bg-orange-50 px-3 py-2 text-xs font-bold text-orange-800 transition hover:bg-orange-100">{{ language.t('عرض الطلب', 'View order') }}</button></td>
                     </tr>
                   } @empty {
                     @if (!isLoading()) {
-                      <tr><td colspan="6" class="px-4 py-16 text-center"><div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 text-xl">⌕</div><p class="font-bold text-slate-700">{{ language.t('لا توجد طلبات مطابقة', 'No matching orders') }}</p><p class="mt-1 text-xs text-slate-400">{{ language.t('جرّب تغيير كلمات البحث أو نطاق التاريخ.', 'Try changing your search or date range.') }}</p></td></tr>
+                      <tr><td colspan="7" class="px-4 py-16 text-center"><div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 text-xl">⌕</div><p class="font-bold text-slate-700">{{ language.t('لا توجد طلبات مطابقة', 'No matching orders') }}</p><p class="mt-1 text-xs text-slate-400">{{ language.t('جرّب تغيير كلمات البحث أو نطاق التاريخ.', 'Try changing your search or date range.') }}</p></td></tr>
                     }
                   }
                 }
@@ -153,10 +172,11 @@ import { AdminSidebarComponent } from '../../components/admin-sidebar/admin-side
             <div class="space-y-5 p-5 sm:p-6">
               <div class="grid gap-3 sm:grid-cols-2">
                 <div class="rounded-2xl bg-slate-50 p-4"><p class="text-[11px] font-bold text-slate-400">{{ language.t('العميل', 'Customer') }}</p><p class="mt-1 font-extrabold text-slate-800">{{ order.customerName }}</p><p class="mt-1 text-sm text-slate-600" dir="ltr">{{ order.customerPhone }}</p></div>
-                <div class="rounded-2xl bg-slate-50 p-4"><p class="text-[11px] font-bold text-slate-400">{{ language.t('الحالة وطريقة الدفع', 'Status & payment') }}</p><p class="mt-1 font-extrabold text-slate-800">{{ statusLabel(order.orderStatus) }}</p><p class="mt-1 text-sm text-slate-600">{{ language.t(order.paymentMethod === 'CashOnDelivery' ? 'الدفع عند الاستلام' : 'بطاقة ائتمان', order.paymentMethod === 'CashOnDelivery' ? 'Cash on delivery' : 'Credit card') }}</p></div>
+                <div class="rounded-2xl bg-slate-50 p-4"><p class="text-[11px] font-bold text-slate-400">{{ language.t('الحالة وطريقة الدفع', 'Status & payment') }}</p><p class="mt-1 font-extrabold text-slate-800">{{ statusLabel(order.orderStatus) }}</p><p class="mt-1 flex flex-wrap gap-1"><span [class]="methodClass(order.paymentMethod)" class="rounded-full px-2 py-0.5 text-[11px] font-bold">{{ methodLabel(order.paymentMethod) }}</span><span [class]="paymentStatusCss(order.paymentStatus)" class="rounded-full px-2 py-0.5 text-[11px] font-bold">{{ paymentStatusText(order.paymentStatus) }}</span></p></div>
               </div>
               <div class="rounded-2xl border border-slate-100 p-4"><p class="text-[11px] font-bold text-slate-400">{{ language.t('عنوان التوصيل', 'Delivery address') }}</p><p class="mt-1 text-sm font-semibold leading-6 text-slate-700">{{ order.deliveryAddress }}</p>@if (getAddressMapUrl(order.deliveryAddress); as mapUrl) { <a [href]="mapUrl" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex text-xs font-bold text-blue-700 underline">{{ language.t('فتح الموقع على الخريطة', 'Open location in maps') }}</a> }</div>
               <div><h3 class="mb-2 font-extrabold text-slate-800">{{ language.t('الأصناف', 'Items') }}</h3><div class="divide-y divide-slate-100 rounded-2xl border border-slate-100 px-4">@for (item of order.items || []; track item.orderItemId) { <div class="flex items-start justify-between gap-3 py-3"><div><p class="font-bold text-slate-800">{{ language.isEnglish() ? (item.productNameEn || item.productNameAr) : item.productNameAr }}<span class="text-slate-500"> × {{ item.quantity }}</span></p>@if (item.variantNameAr || item.variantNameEn) { <p class="mt-1 text-xs text-slate-500">{{ language.isEnglish() ? (item.variantNameEn || item.variantNameAr) : item.variantNameAr }}</p> }</div><span class="shrink-0 text-sm font-bold text-slate-700">{{ item.totalPrice }} {{ language.isEnglish() ? 'AED' : 'درهم' }}</span></div> } @empty { <p class="py-4 text-sm text-slate-400">{{ language.t('لا توجد تفاصيل للأصناف.', 'No item details available.') }}</p> }</div></div>
+              <app-payment-panel [orderId]="order.orderId" (changed)="applyPaymentChange($event)" />
               @if (order.notes) { <div class="rounded-2xl bg-amber-50 p-4"><p class="text-[11px] font-bold text-amber-800">{{ language.t('ملاحظات', 'Notes') }}</p><p class="mt-1 text-sm text-amber-900">{{ order.notes }}</p></div> }
               <div class="space-y-2 rounded-2xl bg-slate-50 p-4 text-sm"><div class="flex justify-between"><span class="text-slate-500">{{ language.t('قيمة الأصناف', 'Subtotal') }}</span><b>{{ order.subTotal }} {{ language.isEnglish() ? 'AED' : 'درهم' }}</b></div><div class="flex justify-between"><span class="text-slate-500">{{ language.t('التوصيل', 'Delivery') }}</span><b>{{ order.deliveryFee }} {{ language.isEnglish() ? 'AED' : 'درهم' }}</b></div><div class="flex justify-between border-t border-slate-200 pt-2 text-base"><span class="font-extrabold text-slate-800">{{ language.t('الإجمالي', 'Total') }}</span><b class="text-orange-800">{{ order.totalAmount }} {{ language.isEnglish() ? 'AED' : 'درهم' }}</b></div></div>
             </div>
@@ -179,8 +199,12 @@ export class AdminAllOrdersComponent implements OnInit {
   selectedOrder = signal<AdminOrder | null>(null);
   currentPage = signal(1);
   pageSize = signal(10);
+  paymentMethodFilter = signal('');
+  paymentStatusFilter = signal('');
+  readonly methodOptions = PAYMENT_METHOD_OPTIONS;
+  readonly statusOptions = PAYMENT_STATUS_OPTIONS;
 
-  hasFilters = computed(() => !!this.searchQuery().trim() || !!this.dateFrom() || !!this.dateTo());
+  hasFilters = computed(() => !!this.searchQuery().trim() || !!this.dateFrom() || !!this.dateTo() || !!this.paymentMethodFilter() || !!this.paymentStatusFilter());
   filteredOrders = computed(() => {
     const query = this.normalizeSearch(this.searchQuery());
     const from = this.dateFrom();
@@ -188,8 +212,12 @@ export class AdminAllOrdersComponent implements OnInit {
     if (from && to && from > to) return [];
     const fromTime = from ? new Date(`${from}T00:00:00`).getTime() : null;
     const toTime = to ? new Date(`${to}T23:59:59.999`).getTime() : null;
+    const method = this.paymentMethodFilter();
+    const paymentStatus = this.paymentStatusFilter();
 
     return this.orders().filter(order => {
+      if (method && normalizeMethod(order.paymentMethod) !== method) return false;
+      if (paymentStatus === 'NEEDS_ACTION' ? !needsPaymentAction(order) : (paymentStatus && order.paymentStatus !== paymentStatus)) return false;
       if (query) {
         const searchable = this.normalizeSearch(`${order.orderNumber} ${order.customerName} ${order.customerPhone} ${order.orderId}`);
         if (!searchable.includes(query)) return false;
@@ -243,7 +271,21 @@ export class AdminAllOrdersComponent implements OnInit {
     });
   }
 
-  resetFilters() { this.searchQuery.set(''); this.dateFrom.set(''); this.dateTo.set(''); this.currentPage.set(1); }
+  resetFilters() { this.searchQuery.set(''); this.dateFrom.set(''); this.dateTo.set(''); this.paymentMethodFilter.set(''); this.paymentStatusFilter.set(''); this.currentPage.set(1); }
+
+  methodLabel(method?: string | null) { return paymentMethodLabel(this.language, method); }
+  methodClass(method?: string | null) { return paymentMethodClass(method); }
+  paymentStatusText(status?: string | null) { return paymentStatusLabel(this.language, status); }
+  paymentStatusCss(status?: string | null) { return paymentStatusClass(status); }
+
+  applyPaymentChange(change: { orderId: number; paymentStatus: string; orderStatus: string; amountPaid: number; amountRefunded: number; paymentExpiresAt?: string | null }) {
+    const patch = (o: AdminOrder): AdminOrder => o.orderId === change.orderId
+      ? { ...o, paymentStatus: change.paymentStatus, orderStatus: change.orderStatus, amountPaid: change.amountPaid, amountRefunded: change.amountRefunded, paymentExpiresAt: change.paymentExpiresAt }
+      : o;
+    this.orders.update(list => list.map(patch));
+    const selected = this.selectedOrder();
+    if (selected) this.selectedOrder.set(patch(selected));
+  }
 
   private normalizeSearch(value: string): string {
     return value.toLocaleLowerCase()
@@ -261,7 +303,7 @@ export class AdminAllOrdersComponent implements OnInit {
   statusLabel(status: string): string {
     const labels: Record<string, [string, string]> = {
       Pending: ['قيد المراجعة', 'Pending'], Preparing: ['قيد التجهيز', 'Preparing'],
-      OutForDelivery: ['جاري التوصيل', 'Out for delivery'], Completed: ['تم التسليم', 'Completed']
+      OutForDelivery: ['جاري التوصيل', 'Out for delivery'], Completed: ['تم التسليم', 'Completed'], Cancelled: ['ملغي', 'Cancelled']
     };
     const label = labels[status];
     return label ? this.language.t(label[0], label[1]) : status;
