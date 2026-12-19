@@ -1,3 +1,4 @@
+import { environment } from '../environments/environment';
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NavigationEnd, RouterOutlet, Router, RouterModule } from '@angular/router';
@@ -116,7 +117,7 @@ export class AppComponent implements OnInit {
     });
     this.api.getSettings().subscribe({ next: settings => {
       const value = settings['StoreLogo'];
-      if (value) this.logoUrl.set(/^https?:\/\//i.test(value) || value.startsWith('assets/') ? value : `http://localhost:2811${value.startsWith('/') ? value : `/${value}`}`);
+      if (value) this.logoUrl.set(/^https?:\/\//i.test(value) || value.startsWith('assets/') ? value : `${environment.apiOrigin}${value.startsWith('/') ? value : `/${value}`}`);
       this.announcement.set(settings['Announcement'] || '');
       this.announcementEn.set(settings['AnnouncementEn'] || '');
       this.legalName.set(settings['LegalBusinessNameEn'] || '');

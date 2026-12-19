@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { LanguageService } from '../../../../core/services/language.service';
 import { Component, inject, signal, OnInit, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -815,12 +816,12 @@ export class AdminProductsComponent implements OnInit {
   imageUrl(url?: string): string {
     if (!url) return 'assets/MAIN.jpg';
     if (/^https?:\/\//i.test(url) || url.startsWith('data:') || url.startsWith('assets/')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 
   imagePreviewUrl(url: string): string {
     if (/^https?:\/\//i.test(url) || url.startsWith('data:') || url.startsWith('assets/')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 
   onImageSelected(event: Event) {

@@ -1,3 +1,4 @@
+import { environment } from '../../../environments/environment';
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router } from '@angular/router';
@@ -10,7 +11,7 @@ import { LoginResponse } from '../models/models';
 export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
-  private readonly apiUrl = 'http://localhost:2811/api';
+  private readonly apiUrl = `${environment.apiOrigin}/api`;
 
   private readonly tokenKey = 'souq_sofra_admin_token';
   private readonly userKey = 'souq_sofra_admin_user';

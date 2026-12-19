@@ -55,7 +55,7 @@ Stripe tells the server that a payment succeeded by calling the webhook. On your
 - [ ] Duplicate webhook: in the Stripe dashboard → **Developers → Events**, open a `checkout.session.completed` event and press **Resend**. The order is still paid once (one payment in the panel).
 - [ ] Partial refund from the admin payment panel (e.g. 10 AED) → status **Partly refunded**; the refund appears in Stripe → Payments.
 - [ ] Refund the rest → **Refunded**. The customer's invoice page now shows credit notes.
-- [ ] Let a card order expire without paying (or set the card time limit to 5 minutes in settings) → it becomes **Expired**, and its Stripe page no longer accepts payment.
+- [ ] Let a card order expire without paying (or set the card time limit to 30 minutes, the shortest Stripe allows, in settings) → it becomes **Expired**, and its Stripe page no longer accepts payment.
 
 ### 1.6 Apple Pay and Google Pay
 - [ ] Stripe dashboard → **Settings → Payment methods** → turn on **Apple Pay** and **Google Pay**. They appear automatically on Stripe's page for customers whose phone or browser supports them. Nothing else to configure, because the payment page is hosted by Stripe.

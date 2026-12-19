@@ -70,7 +70,11 @@ builder.Services.AddDbContext<AppDbContext>((services, options) =>
 });
 
 // JWT Authentication Configuration
-var jwtKey = builder.Configuration["Jwt:Key"] ?? "SouqSofra_SuperSecret_Jwt_SecurityKey_2026_AbuDhabi_Dubai_UAE_123456789!";
+// The signing key never lives in appsettings.json: Development reads appsettings.Development.json,
+// production must set the Jwt__Key environment variable (at least 32 characters).
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 32)
+    throw new InvalidOperationException("Jwt:Key is missing or shorter than 32 characters. Set the Jwt__Key environment variable.");
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "SouqSofraAPI";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "SouqSofraApp";
 
@@ -136,6 +140,22 @@ builder.Services.AddSingleton<ICustomerNotificationQueue, CustomerNotificationQu
 builder.Services.AddHostedService<CustomerEmailWorker>();
 builder.Services.AddHostedService<PaymentExpiryJob>();
 
+// Behind IIS / nginx / Cloudflare, read the customer's real IP and scheme from X-Forwarded-* headers,
+// so the per-IP rate limits and HTTPS detection work. Only trusted proxies are honoured:
+// loopback by default, plus any listed in ForwardedHeaders:KnownProxies.
+builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+    foreach (var proxy in builder.Configuration.GetSection("ForwardedHeaders:KnownProxies").Get<string[]>() ?? Array.Empty<string>())
+        if (System.Net.IPAddress.TryParse(proxy, out var address)) options.KnownProxies.Add(address);
+    if (builder.Configuration.GetValue<bool>("ForwardedHeaders:TrustAllProxies"))
+    {
+        // Only for hosts where the app is unreachable except through the proxy (e.g. Azure App Service).
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+    }
+});
+
 builder.Services.AddRateLimiter(options =>
 {
     // Public order submission: 5 orders per 10 minutes per IP address.
@@ -168,6 +188,13 @@ builder.Services.AddAuthorization(options =>
 });
 
 // Robust CORS Policy for Angular Frontend & Localhost
+// Allowed sites come from Cors:AllowedOrigins (e.g. Cors__AllowedOrigins__0=https://shop.example).
+// Localhost is allowed only in Development.
+var allowedOrigins = (builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>())
+    .Where(o => !string.IsNullOrWhiteSpace(o))
+    .Select(o => o.Trim().TrimEnd('/'))
+    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+var allowLocalhost = builder.Environment.IsDevelopment();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAngular", policy =>
@@ -175,6 +202,8 @@ builder.Services.AddCors(options =>
         policy.SetIsOriginAllowed(origin =>
             {
                 if (string.IsNullOrWhiteSpace(origin)) return false;
+                if (allowedOrigins.Contains(origin.TrimEnd('/'))) return true;
+                if (!allowLocalhost) return false;
                 try
                 {
                     var uri = new Uri(origin);
@@ -222,6 +251,7 @@ if (app.Environment.IsDevelopment())
 }
 
 // 1. CORS Middleware MUST be placed at the very top of request pipeline
+app.UseForwardedHeaders();
 app.UseRouting();
 app.UseMiddleware<RequestDiagnosticsMiddleware>();
 app.UseRateLimiter();

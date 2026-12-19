@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router, RouterModule } from '@angular/router';
@@ -461,6 +462,6 @@ export class CartPageComponent implements OnInit {
   imageUrl(url?: string): string {
     if (!url) return 'assets/MAIN.jpg';
     if (/^https?:\/\//i.test(url) || url.startsWith('assets/')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 }

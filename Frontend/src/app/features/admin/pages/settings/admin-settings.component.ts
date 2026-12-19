@@ -1,3 +1,4 @@
+import { environment } from '../../../../../environments/environment';
 import { LanguageService } from '../../../../core/services/language.service';
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -509,7 +510,7 @@ export class AdminSettingsComponent implements OnInit {
 
   private imageUrl(url: string): string {
     if (/^https?:\/\//i.test(url) || url.startsWith('assets/')) return url;
-    return `http://localhost:2811${url.startsWith('/') ? url : `/${url}`}`;
+    return `${environment.apiOrigin}${url.startsWith('/') ? url : `/${url}`}`;
   }
 
   updateHeroSlide(index: number, key: keyof HeroSlide, value: string) {

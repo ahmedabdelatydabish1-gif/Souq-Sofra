@@ -1,3 +1,4 @@
+import { environment } from '../../../environments/environment';
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Observable, catchError, map, of, shareReplay, startWith, tap, throwError } from 'rxjs';
@@ -66,7 +67,7 @@ export interface SiteAnalytics {
 export class ApiService {
   private readonly http = inject(HttpClient);
   // Matches Backend/SouqSofra.API/Properties/launchSettings.json
-  private readonly apiUrl = 'http://localhost:2811/api';
+  private readonly apiUrl = `${environment.apiOrigin}/api`;
   private productsCache$: Observable<Product[]> | null = null;
   private productsCacheExpiresAt = 0;
   private readonly productsStorageKey = 'souq-sofra-products-cache-v1';
