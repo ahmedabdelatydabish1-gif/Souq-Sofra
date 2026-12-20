@@ -64,6 +64,18 @@ namespace SouqSofra.Infrastructure.Payments
 
         /// <summary>Money received but not yet refunded, minus refunds still being processed.</summary>
         Task<decimal> RefundableAsync(int orderId, CancellationToken cancellationToken = default);
+        /// <summary>
+        /// Customer switches an unpaid card order (awaiting payment or failed) to Cash or WhatsApp. Closes any open
+        /// card checkout first. Business rules (method enabled, cash limit, no-shows) are checked by the caller.
+        /// </summary>
+        Task<PaymentResult> ChangeCardOrderMethodAsync(int orderId, string newMethod, PaymentActor actor, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Safety net for lost webhooks: asks the provider about open card checkouts and applies the result through the
+        /// same code as the webhook (so a payment is never counted twice). With <paramref name="orderId"/>, checks that
+        /// order now; without it, checks checkouts open for at least <paramref name="minAge"/>. Returns payments applied.
+        /// </summary>
+        Task<int> ReconcileCardCheckoutsAsync(int? orderId, TimeSpan minAge, CancellationToken cancellationToken = default);
     }
 
     public sealed class PaymentService : IPaymentService
@@ -271,6 +283,8 @@ namespace SouqSofra.Infrastructure.Payments
 
             var now = DateTime.UtcNow;
             Transition(order, PaymentStatuses.Cancelled, actor, string.IsNullOrWhiteSpace(notes) ? NoShowMarker : $"{NoShowMarker}: {notes}", now);
+            if (order.OrderStatus != "Cancelled")
+                _context.OrderStatusHistory.Add(new OrderStatusHistory { OrderId = order.OrderId, Status = "Cancelled", ChangedAt = now });
             order.OrderStatus = "Cancelled";
             return await SaveAsync(order, cancellationToken);
         }
@@ -298,7 +312,11 @@ namespace SouqSofra.Infrastructure.Payments
                 Transition(order, PaymentStatuses.Expired, PaymentActor.System, "Payment time ran out", now);
                 order.PaymentExpiresAt = null;
                 // The order never reached the kitchen, so take it off the active list.
-                if (order.OrderStatus == "Pending") order.OrderStatus = "Cancelled";
+                if (order.OrderStatus == "Pending")
+                {
+                    order.OrderStatus = "Cancelled";
+                    _context.OrderStatusHistory.Add(new OrderStatusHistory { OrderId = order.OrderId, Status = "Cancelled", ChangedAt = now });
+                }
             }
 
             if (due.Count == 0) return 0;
@@ -491,6 +509,83 @@ namespace SouqSofra.Infrastructure.Payments
                 AddEvent(order, order.PaymentStatus, PaymentActor.Provider, $"Card refund {refundId} completed ({refund.Amount})", now);
             }
             return await SaveAsync(order, cancellationToken);
+        }
+
+        public async Task<PaymentResult> ChangeCardOrderMethodAsync(int orderId, string newMethod, PaymentActor actor, CancellationToken cancellationToken = default)
+        {
+            if (newMethod is not (PaymentMethods.Cash or PaymentMethods.WhatsApp))
+                return PaymentResult.Fail("طريقة الدفع غير صحيحة.");
+            var order = await _context.Orders.Include(o => o.PaymentTransactions).FirstOrDefaultAsync(o => o.OrderId == orderId, cancellationToken);
+            if (order == null) return PaymentResult.Fail("الطلب غير موجود.");
+            if (order.PaymentMethod != PaymentMethods.Card || order.AmountPaid > 0 ||
+                order.PaymentStatus is not (PaymentStatuses.AwaitingPayment or PaymentStatuses.Failed))
+                return PaymentResult.Fail("لا يمكن تغيير طريقة الدفع لهذا الطلب.", conflict: true);
+
+            // Close any card page still open, so a late payment cannot arrive after the switch.
+            foreach (var open in order.PaymentTransactions.Where(t => t.Type == PaymentTransactionTypes.Charge && t.Status == PaymentTransactionStatuses.Pending).ToList())
+            {
+                if (!string.IsNullOrEmpty(open.ProviderReference))
+                {
+                    try { await _gateway.ExpireCheckoutAsync(open.ProviderReference, cancellationToken); }
+                    catch (Exception ex) when (ex is Stripe.StripeException or HttpRequestException)
+                    {
+                        return PaymentResult.Fail("تعذر إغلاق صفحة الدفع المفتوحة. حاول مرة أخرى بعد قليل.");
+                    }
+                }
+                open.Status = PaymentTransactionStatuses.Failed;
+                open.Notes = Trim($"{open.Notes} · closed: payment method changed", 500);
+            }
+
+            var now = DateTime.UtcNow;
+            var settings = await LoadSettingsAsync(cancellationToken);
+            var handler = Handler(newMethod);
+            var from = order.PaymentStatus;
+            order.PaymentMethod = newMethod;
+            order.PaymentStatus = handler.InitialStatus;
+            order.PaymentExpiresAt = handler.GetExpiry(now, settings);
+            order.CashCollectionPoint = newMethod == PaymentMethods.Cash
+                ? (order.DeliveryType == "pickup" ? CashCollectionPoints.Branch : CashCollectionPoints.Driver)
+                : null;
+            if (newMethod == PaymentMethods.WhatsApp) order.OrderChannel = "WhatsApp";
+            // A method change restarts payment, so it is logged as its own event rather than a state-machine transition.
+            AddEvent(order, from, actor, $"Payment method changed from Card to {newMethod}", now, order.PaymentStatus);
+            return await SaveAsync(order, cancellationToken);
+        }
+
+        public async Task<int> ReconcileCardCheckoutsAsync(int? orderId, TimeSpan minAge, CancellationToken cancellationToken = default)
+        {
+            if (!_gateway.IsConfigured) return 0;
+            var now = DateTime.UtcNow;
+            var openedBefore = now - minAge;
+            var oldest = now.AddDays(-2); // Stripe checkouts live at most 24 hours.
+            var query = _context.PaymentTransactions.AsNoTracking()
+                .Where(t => t.Type == PaymentTransactionTypes.Charge && t.Method == PaymentMethods.Card &&
+                            t.Status == PaymentTransactionStatuses.Pending && t.ProviderReference != null &&
+                            t.CreatedAt <= openedBefore && t.CreatedAt >= oldest);
+            if (orderId.HasValue) query = query.Where(t => t.OrderId == orderId.Value);
+            var sessions = await query.OrderBy(t => t.CreatedAt).Take(25).Select(t => t.ProviderReference!).ToListAsync(cancellationToken);
+
+            var applied = 0;
+            foreach (var sessionId in sessions)
+            {
+                CardCheckoutState? state;
+                try { state = await _gateway.GetCheckoutStateAsync(sessionId, cancellationToken); }
+                catch (Exception ex) when (ex is Stripe.StripeException or HttpRequestException) { continue; }
+                if (state == null) continue;
+
+                _context.ChangeTracker.Clear();
+                if (state.Paid)
+                {
+                    var result = await CompleteCardCheckoutAsync(sessionId, state.PaymentIntentId, state.AmountTotal, cancellationToken);
+                    if (result.Success) applied++;
+                }
+                else if (state.Ended)
+                {
+                    await CardCheckoutEndedAsync(sessionId, cancellationToken);
+                }
+            }
+            _context.ChangeTracker.Clear();
+            return applied;
         }
 
         public static decimal VatIncluded(decimal total, decimal vatPercent) =>

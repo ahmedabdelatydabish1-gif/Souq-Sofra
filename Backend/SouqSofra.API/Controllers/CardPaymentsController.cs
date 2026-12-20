@@ -46,6 +46,22 @@ namespace SouqSofra.API.Controllers
             return Ok(new { url = result.RedirectUrl });
         }
 
+        /// <summary>
+        /// Customer: re-checks this order's open card checkout with Stripe now (used while the customer waits on the
+        /// success page), so a lost or slow webhook does not leave a paid order looking unpaid. Needs the view token.
+        /// </summary>
+        [HttpPost("{orderId:int}/card/sync")]
+        [EnableRateLimiting("pageviews")]
+        public async Task<IActionResult> SyncCardPayment(int orderId, [FromQuery] string? token, CancellationToken cancellationToken)
+        {
+            var viewToken = await _context.Orders.AsNoTracking().Where(o => o.OrderId == orderId).Select(o => o.ViewToken).FirstOrDefaultAsync(cancellationToken);
+            if (viewToken == null || !TokenMatches(viewToken, token)) return NotFound(new { message = "الطلب غير موجود." });
+            var applied = await _payments.ReconcileCardCheckoutsAsync(orderId, TimeSpan.Zero, cancellationToken);
+            if (applied > 0) _logger.LogWarning("Order {OrderId}: card payment applied by reconciliation; its webhook had not arrived.", orderId);
+            var status = await _context.Orders.AsNoTracking().Where(o => o.OrderId == orderId).Select(o => o.PaymentStatus).FirstAsync(cancellationToken);
+            return Ok(new { paymentStatus = status, recovered = applied > 0 });
+        }
+
         /// <summary>Stripe webhook. Configure in the Stripe dashboard with the events listed in docs/PAYMENT_SETUP.md.</summary>
         [HttpPost("webhook/stripe")]
         public async Task<IActionResult> StripeWebhook(CancellationToken cancellationToken)

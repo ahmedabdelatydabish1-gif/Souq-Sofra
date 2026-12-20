@@ -32,6 +32,24 @@ namespace SouqSofra.Domain.Entities
         public string? Notes { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+        /// <summary>Signed-in customer who placed the order; null for guest checkout.</summary>
+        public int? CustomerId { get; set; }
+        /// <summary>"delivery" or "pickup". Stored structured so a reorder can prefill checkout.</summary>
+        public string? DeliveryType { get; set; }
+        public string? DeliveryZoneId { get; set; }
+        public double? DeliveryLatitude { get; set; }
+        public double? DeliveryLongitude { get; set; }
+        /// <summary>The address text the customer typed (without the zone prefix in <see cref="DeliveryAddress"/>).</summary>
+        public string? DeliveryAddressDetails { get; set; }
+
+        /// <summary>
+        /// When the customer first opened the restaurant's WhatsApp with the confirmation message.
+        /// Every order is confirmed this way; for card orders it is the step after a successful payment.
+        /// </summary>
+        public DateTime? WhatsAppConfirmedAt { get; set; }
+
+        public Customer? Customer { get; set; }
+        public ICollection<OrderStatusHistory> StatusHistory { get; set; } = new List<OrderStatusHistory>();
         public Branch? Branch { get; set; }
         public ICollection<OrderItem> Items { get; set; } = new List<OrderItem>();
         public ICollection<PaymentTransaction> PaymentTransactions { get; set; } = new List<PaymentTransaction>();

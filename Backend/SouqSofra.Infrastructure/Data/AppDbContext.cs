@@ -24,6 +24,10 @@ namespace SouqSofra.Infrastructure.Data
         public DbSet<RestaurantReview> RestaurantReviews => Set<RestaurantReview>();
         public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
         public DbSet<SiteVisit> SiteVisits => Set<SiteVisit>();
+        public DbSet<Customer> Customers => Set<Customer>();
+        public DbSet<CustomerAuthIdentity> CustomerAuthIdentities => Set<CustomerAuthIdentity>();
+        public DbSet<CustomerSession> CustomerSessions => Set<CustomerSession>();
+        public DbSet<OrderStatusHistory> OrderStatusHistory => Set<OrderStatusHistory>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -170,6 +174,67 @@ namespace SouqSofra.Infrastructure.Data
                 entity.HasIndex(o => o.IdempotencyKey).IsUnique().HasFilter("[IdempotencyKey] IS NOT NULL");
                 entity.HasIndex(o => new { o.PaymentStatus, o.PaymentExpiresAt });
                 entity.HasIndex(o => new { o.PaymentMethod, o.PaymentStatus });
+
+                // Customer accounts and structured delivery details (reorder prefill).
+                entity.Property(o => o.DeliveryType).HasMaxLength(20);
+                entity.Property(o => o.DeliveryZoneId).HasMaxLength(100);
+                entity.Property(o => o.DeliveryAddressDetails).HasMaxLength(500);
+                entity.HasOne(o => o.Customer)
+                      .WithMany()
+                      .HasForeignKey(o => o.CustomerId)
+                      .OnDelete(DeleteBehavior.SetNull);
+                entity.HasIndex(o => new { o.CustomerId, o.CreatedAt });
+            });
+
+            modelBuilder.Entity<OrderStatusHistory>(entity =>
+            {
+                entity.ToTable("OrderStatusHistory");
+                entity.HasKey(h => h.OrderStatusHistoryId);
+                entity.Property(h => h.Status).IsRequired().HasMaxLength(50);
+                entity.HasOne(h => h.Order).WithMany(o => o.StatusHistory).HasForeignKey(h => h.OrderId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasIndex(h => new { h.OrderId, h.ChangedAt });
+            });
+
+            modelBuilder.Entity<Customer>(entity =>
+            {
+                entity.ToTable("Customers");
+                entity.HasKey(c => c.CustomerId);
+                entity.Property(c => c.FullName).IsRequired().HasMaxLength(150);
+                entity.Property(c => c.Email).HasMaxLength(150);
+                entity.Property(c => c.PhoneNumber).HasMaxLength(20);
+                entity.Property(c => c.AvatarUrl).HasMaxLength(500);
+                // Filtered unique indexes: many customers may have no email/phone, but never two with the same one.
+                entity.HasIndex(c => c.Email).IsUnique().HasFilter("[Email] IS NOT NULL");
+                entity.HasIndex(c => c.PhoneNumber).IsUnique().HasFilter("[PhoneNumber] IS NOT NULL");
+            });
+
+            modelBuilder.Entity<CustomerAuthIdentity>(entity =>
+            {
+                entity.ToTable("CustomerAuthIdentities");
+                entity.HasKey(i => i.CustomerAuthIdentityId);
+                entity.Property(i => i.Provider).IsRequired().HasMaxLength(30);
+                entity.Property(i => i.ProviderSubject).IsRequired().HasMaxLength(255);
+                entity.Property(i => i.SecretHash).HasMaxLength(500);
+                entity.Property(i => i.ProviderEmail).HasMaxLength(150);
+                entity.HasOne(i => i.Customer).WithMany(c => c.Identities).HasForeignKey(i => i.CustomerId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasIndex(i => new { i.Provider, i.ProviderSubject }).IsUnique();
+                entity.HasIndex(i => i.CustomerId);
+                entity.ToTable(t => t.HasCheckConstraint("CK_CustomerAuthIdentities_Provider", "[Provider] IN ('google','email_password','phone_otp')"));
+            });
+
+            modelBuilder.Entity<CustomerSession>(entity =>
+            {
+                entity.ToTable("CustomerSessions");
+                entity.HasKey(s => s.CustomerSessionId);
+                entity.Property(s => s.CustomerSessionId).ValueGeneratedNever();
+                entity.Property(s => s.RefreshTokenHash).IsRequired().HasMaxLength(64);
+                entity.Property(s => s.Provider).IsRequired().HasMaxLength(30);
+                entity.Property(s => s.UserAgent).HasMaxLength(300);
+                entity.Property(s => s.IpAddress).HasMaxLength(64);
+                entity.HasOne(s => s.Customer).WithMany(c => c.Sessions).HasForeignKey(s => s.CustomerId).OnDelete(DeleteBehavior.Cascade);
+                entity.HasIndex(s => s.RefreshTokenHash).IsUnique();
+                entity.HasIndex(s => new { s.CustomerId, s.RevokedAt });
+                entity.HasIndex(s => s.FamilyId);
             });
 
             modelBuilder.Entity<PaymentTransaction>(entity =>

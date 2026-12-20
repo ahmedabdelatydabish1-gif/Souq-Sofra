@@ -5,6 +5,7 @@ import { ApiService } from '../../../../core/services/api.service';
 import { LanguageService } from '../../../../core/services/language.service';
 import { RecentOrdersService } from '../../../../core/services/recent-orders.service';
 import { OrderTracking } from '../../../../core/models/models';
+import { WhatsAppService } from '../../../../core/services/whatsapp.service';
 
 type Tone = 'info' | 'success' | 'warning' | 'danger';
 
@@ -49,6 +50,9 @@ type Tone = 'info' | 'success' | 'warning' | 'danger';
               <span aria-hidden="true">💳</span>{{ openingCard() ? language.t('جارٍ فتح صفحة الدفع…', 'Opening the payment page…') : o.paymentStatus === 'Failed' ? language.t('إعادة محاولة الدفع', 'Try paying again') : language.t('ادفع الآن', 'Pay now') }}
             </button>
             @if (cardError()) { <p class="mt-2 text-center text-xs font-bold text-rose-600">{{ cardError() }}</p> }
+            <button type="button" (click)="chatAboutPayment()" [disabled]="openingWhatsApp()" class="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-white px-5 py-2.5 text-sm font-extrabold text-[#16834b] transition hover:bg-emerald-50 disabled:opacity-60">
+              <span aria-hidden="true">💬</span>{{ language.t('مشكلة في الدفع؟ تواصل مع المطعم', 'Payment problem? Chat with the restaurant') }}
+            </button>
             <p class="mt-2 text-center text-[11px] text-gray-500">{{ language.t('الدفع على صفحة آمنة لمزود الدفع. لا نستلم بيانات بطاقتك.', 'You pay on the payment provider\'s secure page. We never see your card details.') }}</p>
           }
 
@@ -60,8 +64,9 @@ type Tone = 'info' | 'success' | 'warning' | 'danger';
 
           @if (showWhatsAppButton()) {
             <button type="button" (click)="openWhatsApp()" [disabled]="openingWhatsApp()" class="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#16834b] px-5 py-3 text-sm font-extrabold text-white shadow-lg transition hover:bg-[#116b3d] disabled:opacity-60">
-              <span aria-hidden="true">💬</span>{{ o.paymentMethod === 'Cash' ? language.t('أرسل الطلب للمطعم على واتساب (اختياري)', 'Send the order to the restaurant on WhatsApp (optional)') : language.t('أرسل الطلب على واتساب لإتمام الدفع', 'Send the order on WhatsApp to pay') }}
+              <span aria-hidden="true">💬</span>{{ o.paymentMethod === 'WhatsApp' ? language.t('أرسل الطلب على واتساب لإتمام الدفع', 'Send the order on WhatsApp to pay') : language.t('تأكيد الطلب عبر واتساب', 'Confirm Order via WhatsApp') }}
             </button>
+            @if (whatsAppError()) { <p role="alert" class="mt-2 text-center text-xs font-bold text-rose-600">{{ whatsAppError() }}</p> }
             @if (o.paymentMethod === 'WhatsApp') {
               <p class="mt-2 text-center text-[11px] text-gray-500">{{ language.t('لن نطلب منك أبداً بيانات بطاقتك عبر واتساب.', 'We will never ask for your card details on WhatsApp.') }}</p>
             }
@@ -124,6 +129,8 @@ export class OrderStatusComponent implements OnInit, OnDestroy {
   loading = signal(true);
   notFound = signal(false);
   openingWhatsApp = signal(false);
+  whatsAppError = signal('');
+  private whatsapp = inject(WhatsAppService);
   openingCard = signal(false);
   cardError = signal('');
   private now = signal(Date.now());
@@ -147,11 +154,19 @@ export class OrderStatusComponent implements OnInit, OnDestroy {
     return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
   });
 
+  /** Card order paid online but not yet confirmed with the restaurant on WhatsApp. */
+  paidAwaitingConfirmation = computed(() => {
+    const o = this.order();
+    return !!o && o.paymentMethod === 'Card' && o.paymentStatus === 'Paid' && o.orderStatus === 'Pending' && !o.whatsAppConfirmedAt;
+  });
+
+  /** Every payment method confirms on WhatsApp: Cash and paid Card once, WhatsApp payments until paid. */
   showWhatsAppButton = computed(() => {
     const o = this.order();
-    if (!o) return false;
+    if (!o || o.orderStatus !== 'Pending') return false;
     if (o.paymentMethod === 'WhatsApp') return o.paymentStatus === 'AwaitingPayment' || o.paymentStatus === 'Failed';
-    return o.paymentMethod === 'Cash' && o.paymentStatus === 'Pending' && o.orderStatus === 'Pending';
+    if (o.paymentMethod === 'Cash') return o.paymentStatus === 'Pending' && !o.whatsAppConfirmedAt;
+    return this.paidAwaitingConfirmation();
   });
 
   showPayNow = computed(() => {
@@ -202,6 +217,12 @@ export class OrderStatusComponent implements OnInit, OnDestroy {
           ? { icon: '💬', tone: 'warning', title: t('بانتظار الدفع عبر واتساب', 'Waiting for payment on WhatsApp'), body: t('أرسل الطلب على واتساب وسيرسل لك المطعم طريقة الدفع. يبدأ التجهيز بعد تأكيد الدفع.', 'Send the order on WhatsApp and the restaurant will send you payment details. Preparation starts once payment is confirmed.') }
           : { icon: '💳', tone: 'warning', title: t('بانتظار الدفع بالبطاقة', 'Waiting for card payment'), body: t('أكمل الدفع في صفحة الدفع الآمنة. ستتحدث هذه الصفحة تلقائياً.', 'Complete payment on the secure payment page. This page updates automatically.') };
     }
+    if (this.paidAwaitingConfirmation()) {
+      return { icon: '!', tone: 'warning', title: t('تم الدفع بنجاح، لكن الطلب لم يتأكد بعد', 'Payment succeeded, but the order is not confirmed yet'), body: t('أكّد طلبك مع المطعم على واتساب حتى نبدأ التجهيز.', 'Confirm your order with the restaurant on WhatsApp so we can start preparing it.') };
+    }
+    if (o.paymentMethod === 'Cash' && o.paymentStatus === 'Pending' && o.orderStatus === 'Pending' && !o.whatsAppConfirmedAt) {
+      return { icon: '💬', tone: 'warning', title: t('أكّد طلبك على واتساب', 'Confirm your order on WhatsApp'), body: o.cashCollectionPoint === 'Branch' ? t('دفع نقدي في المطعم عند الاستلام. أكّد الطلب مع المطعم على واتساب.', 'Cash payment at the restaurant on pickup. Confirm the order with the restaurant on WhatsApp.') : t('دفع نقدي عند التوصيل. أكّد الطلب مع المطعم على واتساب.', 'Cash on delivery. Confirm the order with the restaurant on WhatsApp.') };
+    }
     // Paid / PartiallyRefunded / cash Pending: follow the kitchen.
     const paidNote = o.paymentMethod === 'Cash' && o.paymentStatus === 'Pending'
       ? (o.cashCollectionPoint === 'Branch' ? t(' الدفع نقداً عند الاستلام من الفرع.', ' Pay cash when you collect at the branch.') : t(' الدفع نقداً للمندوب عند التوصيل.', ' Pay the driver in cash on delivery.'))
@@ -241,7 +262,8 @@ export class OrderStatusComponent implements OnInit, OnDestroy {
       || '';
     if (!this.orderId || !this.token) { this.loading.set(false); this.notFound.set(true); return; }
     this.tickTimer = setInterval(() => this.now.set(Date.now()), 1000);
-    this.load();
+    // Card orders: re-check an open checkout with Stripe once, in case its webhook was lost. Harmless otherwise.
+    this.api.syncCardPayment(this.orderId, this.token).subscribe({ next: () => this.load(), error: () => this.load() });
   }
 
   ngOnDestroy() {
@@ -257,8 +279,19 @@ export class OrderStatusComponent implements OnInit, OnDestroy {
     const o = this.order();
     if (!o) return;
     this.openingWhatsApp.set(true);
-    this.api.getOrderWhatsAppMessage(o.orderId, this.token, this.language.isEnglish() ? 'en' : 'ar').subscribe({
-      next: result => { this.openingWhatsApp.set(false); window.location.href = result.url; },
+    this.whatsAppError.set('');
+    this.whatsapp.confirmOrder(o.orderId, this.token).subscribe({
+      next: () => this.openingWhatsApp.set(false),
+      error: err => { this.openingWhatsApp.set(false); this.whatsAppError.set(this.language.isEnglish() ? 'Could not open WhatsApp. Please try again.' : (err?.error?.message || 'تعذر فتح واتساب. حاول مرة أخرى.')); }
+    });
+  }
+
+  chatAboutPayment() {
+    const o = this.order();
+    if (!o) return;
+    this.openingWhatsApp.set(true);
+    this.whatsapp.reportPaymentIssue(o.orderId, this.token, o.paymentStatus === 'Failed' ? 'failed' : 'cancelled').subscribe({
+      next: () => this.openingWhatsApp.set(false),
       error: () => this.openingWhatsApp.set(false)
     });
   }

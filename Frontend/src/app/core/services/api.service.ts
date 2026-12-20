@@ -33,6 +33,9 @@ export interface DeveloperLogFile {
   lastModifiedUtc: string;
 }
 
+export type PaymentIssue = 'cancelled' | 'failed' | 'session_error' | 'expired';
+export interface WhatsAppLink { phone: string; message: string; url: string; whatsAppConfirmedAt?: string | null; }
+
 export interface OrderCreateResponse {
   success: boolean;
   orderId: number;
@@ -213,15 +216,28 @@ export class ApiService {
     return this.http.post<{ url: string }>(`${this.apiUrl}/payments/${orderId}/card/session`, {}, { params: new HttpParams().set('token', token) });
   }
 
+  /** Asks the API to re-check the order's open card checkout with Stripe now (safety net for a slow or lost webhook). */
+  syncCardPayment(orderId: number, token: string): Observable<{ paymentStatus: string; recovered: boolean }> {
+    return this.http.post<{ paymentStatus: string; recovered: boolean }>(`${this.apiUrl}/payments/${orderId}/card/sync`, {}, { params: new HttpParams().set('token', token) });
+  }
+
   /** VAT tax invoice (and credit notes) for a paid order. `token` is the order's viewToken. */
   getOrderReceipt(orderId: number, token: string): Observable<any> {
     return this.http.get(`${this.apiUrl}/orders/${orderId}/receipt`, { params: new HttpParams().set('token', token) });
   }
 
   /** Server-built WhatsApp message for a saved order. `token` is the order's viewToken. */
-  getOrderWhatsAppMessage(orderId: number, token: string, lang: 'ar' | 'en'): Observable<{ phone: string; message: string; url: string }> {
+  /** WhatsApp message built by the server. purpose 'payment-issue' needs an `issue` code. No side effects. */
+  getOrderWhatsAppMessage(orderId: number, token: string, lang: 'ar' | 'en', purpose: 'confirm' | 'payment-issue' = 'confirm', issue?: PaymentIssue): Observable<WhatsAppLink> {
+    let params = new HttpParams().set('token', token).set('lang', lang).set('purpose', purpose);
+    if (issue) params = params.set('issue', issue);
+    return this.http.get<WhatsAppLink>(`${this.apiUrl}/orders/${orderId}/whatsapp`, { params });
+  }
+
+  /** Records that the customer is confirming the order on WhatsApp and returns the link to open. */
+  confirmOrderViaWhatsApp(orderId: number, token: string, lang: 'ar' | 'en'): Observable<WhatsAppLink> {
     const params = new HttpParams().set('token', token).set('lang', lang);
-    return this.http.get<{ phone: string; message: string; url: string }>(`${this.apiUrl}/orders/${orderId}/whatsapp`, { params });
+    return this.http.post<WhatsAppLink>(`${this.apiUrl}/orders/${orderId}/whatsapp/confirm`, {}, { params });
   }
 
   // ---- Staff payment actions (api/admin/payments) ----

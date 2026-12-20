@@ -164,6 +164,160 @@ namespace SouqSofra.Infrastructure.Migrations
                     b.ToTable("Categories", (string)null);
                 });
 
+            modelBuilder.Entity("SouqSofra.Domain.Entities.Customer", b =>
+                {
+                    b.Property<int>("CustomerId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerId"));
+
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Email")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<bool>("EmailVerified")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("FullName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("LastLoginAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PhoneNumber")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<bool>("PhoneVerified")
+                        .HasColumnType("bit");
+
+                    b.HasKey("CustomerId");
+
+                    b.HasIndex("Email")
+                        .IsUnique()
+                        .HasFilter("[Email] IS NOT NULL");
+
+                    b.HasIndex("PhoneNumber")
+                        .IsUnique()
+                        .HasFilter("[PhoneNumber] IS NOT NULL");
+
+                    b.ToTable("Customers", (string)null);
+                });
+
+            modelBuilder.Entity("SouqSofra.Domain.Entities.CustomerAuthIdentity", b =>
+                {
+                    b.Property<int>("CustomerAuthIdentityId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("CustomerAuthIdentityId"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("LastUsedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ProviderEmail")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("ProviderSubject")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<string>("SecretHash")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("CustomerAuthIdentityId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("Provider", "ProviderSubject")
+                        .IsUnique();
+
+                    b.ToTable("CustomerAuthIdentities", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CustomerAuthIdentities_Provider", "[Provider] IN ('google','email_password','phone_otp')");
+                        });
+                });
+
+            modelBuilder.Entity("SouqSofra.Domain.Entities.CustomerSession", b =>
+                {
+                    b.Property<Guid>("CustomerSessionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("FamilyId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("IpAddress")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("RefreshTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid?>("ReplacedBySessionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UserAgent")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.HasKey("CustomerSessionId");
+
+                    b.HasIndex("FamilyId");
+
+                    b.HasIndex("RefreshTokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("CustomerId", "RevokedAt");
+
+                    b.ToTable("CustomerSessions", (string)null);
+                });
+
             modelBuilder.Entity("SouqSofra.Domain.Entities.Order", b =>
                 {
                     b.Property<int>("OrderId")
@@ -195,6 +349,9 @@ namespace SouqSofra.Infrastructure.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("nvarchar(150)");
 
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
+
                     b.Property<string>("CustomerName")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -210,9 +367,27 @@ namespace SouqSofra.Infrastructure.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<string>("DeliveryAddressDetails")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<decimal>("DeliveryFee")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<double?>("DeliveryLatitude")
+                        .HasColumnType("float");
+
+                    b.Property<double?>("DeliveryLongitude")
+                        .HasColumnType("float");
+
+                    b.Property<string>("DeliveryType")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("DeliveryZoneId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("IdempotencyKey")
                         .HasMaxLength(100)
@@ -280,6 +455,9 @@ namespace SouqSofra.Infrastructure.Migrations
                         .HasColumnType("nvarchar(64)")
                         .HasDefaultValue("");
 
+                    b.Property<DateTime?>("WhatsAppConfirmedAt")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("OrderId");
 
                     b.HasIndex("BranchId");
@@ -293,6 +471,8 @@ namespace SouqSofra.Infrastructure.Migrations
                     b.HasIndex("OrderNumber");
 
                     b.HasIndex("OrderStatus");
+
+                    b.HasIndex("CustomerId", "CreatedAt");
 
                     b.HasIndex("OrderStatus", "CreatedAt");
 
@@ -412,6 +592,32 @@ namespace SouqSofra.Infrastructure.Migrations
                     b.HasKey("WindowId");
 
                     b.ToTable("OrderNumberSequences", (string)null);
+                });
+
+            modelBuilder.Entity("SouqSofra.Domain.Entities.OrderStatusHistory", b =>
+                {
+                    b.Property<int>("OrderStatusHistoryId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("OrderStatusHistoryId"));
+
+                    b.Property<DateTime>("ChangedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.HasKey("OrderStatusHistoryId");
+
+                    b.HasIndex("OrderId", "ChangedAt");
+
+                    b.ToTable("OrderStatusHistory", (string)null);
                 });
 
             modelBuilder.Entity("SouqSofra.Domain.Entities.PaymentEvent", b =>
@@ -848,6 +1054,28 @@ namespace SouqSofra.Infrastructure.Migrations
                     b.ToTable("Users", (string)null);
                 });
 
+            modelBuilder.Entity("SouqSofra.Domain.Entities.CustomerAuthIdentity", b =>
+                {
+                    b.HasOne("SouqSofra.Domain.Entities.Customer", "Customer")
+                        .WithMany("Identities")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+                });
+
+            modelBuilder.Entity("SouqSofra.Domain.Entities.CustomerSession", b =>
+                {
+                    b.HasOne("SouqSofra.Domain.Entities.Customer", "Customer")
+                        .WithMany("Sessions")
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+                });
+
             modelBuilder.Entity("SouqSofra.Domain.Entities.Order", b =>
                 {
                     b.HasOne("SouqSofra.Domain.Entities.Branch", "Branch")
@@ -856,7 +1084,14 @@ namespace SouqSofra.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("SouqSofra.Domain.Entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Branch");
+
+                    b.Navigation("Customer");
                 });
 
             modelBuilder.Entity("SouqSofra.Domain.Entities.OrderItem", b =>
@@ -894,6 +1129,17 @@ namespace SouqSofra.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("OrderItem");
+                });
+
+            modelBuilder.Entity("SouqSofra.Domain.Entities.OrderStatusHistory", b =>
+                {
+                    b.HasOne("SouqSofra.Domain.Entities.Order", "Order")
+                        .WithMany("StatusHistory")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Order");
                 });
 
             modelBuilder.Entity("SouqSofra.Domain.Entities.PaymentEvent", b =>
@@ -979,6 +1225,13 @@ namespace SouqSofra.Infrastructure.Migrations
                     b.Navigation("Products");
                 });
 
+            modelBuilder.Entity("SouqSofra.Domain.Entities.Customer", b =>
+                {
+                    b.Navigation("Identities");
+
+                    b.Navigation("Sessions");
+                });
+
             modelBuilder.Entity("SouqSofra.Domain.Entities.Order", b =>
                 {
                     b.Navigation("Items");
@@ -986,6 +1239,8 @@ namespace SouqSofra.Infrastructure.Migrations
                     b.Navigation("PaymentEvents");
 
                     b.Navigation("PaymentTransactions");
+
+                    b.Navigation("StatusHistory");
                 });
 
             modelBuilder.Entity("SouqSofra.Domain.Entities.OrderItem", b =>

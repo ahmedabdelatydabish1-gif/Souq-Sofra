@@ -14,6 +14,7 @@ using SouqSofra.API.Services;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authentication;
 
 namespace SouqSofra.API.Controllers
 {
@@ -27,6 +28,8 @@ namespace SouqSofra.API.Controllers
         private readonly IPaymentService _payments;
         private readonly ICardPaymentGateway _cardGateway;
         private readonly ICustomerNotificationQueue _notifications;
+        private readonly OrderPricingService _pricing;
+        private readonly IEnumerable<SouqSofra.Infrastructure.CustomerAuth.ICustomerAuthProvider> _customerAuthProviders;
 
         /// <summary>Kitchen/delivery statuses staff may set.</summary>
         private static readonly string[] OrderStatuses = ["Pending", "Preparing", "OutForDelivery", "Completed", "Cancelled"];
@@ -36,8 +39,11 @@ namespace SouqSofra.API.Controllers
         private const int NoShowLookbackDays = 90;
 
         public OrdersController(AppDbContext context, IMemoryCache cache, ILogger<OrdersController> logger, IPaymentService payments,
-            ICardPaymentGateway cardGateway, ICustomerNotificationQueue notifications)
+            ICardPaymentGateway cardGateway, ICustomerNotificationQueue notifications, OrderPricingService pricing,
+            IEnumerable<SouqSofra.Infrastructure.CustomerAuth.ICustomerAuthProvider> customerAuthProviders)
         {
+            _customerAuthProviders = customerAuthProviders;
+            _pricing = pricing;
             _cardGateway = cardGateway;
             _notifications = notifications;
             _context = context;
@@ -188,13 +194,7 @@ namespace SouqSofra.API.Controllers
             {
                 // Share the already-warmed public settings cache so checkout does not query
                 // SiteSettings again for every order submission.
-                siteSettings = await _cache.GetOrCreateAsync(SettingsController.SettingsCacheKey, async entry =>
-                {
-                    entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60);
-                    return await _context.SiteSettings
-                        .AsNoTracking()
-                        .ToDictionaryAsync(setting => setting.SettingKey, setting => setting.SettingValue);
-                }) ?? new Dictionary<string, string>();
+                siteSettings = await _pricing.GetSiteSettingsAsync();
             }
             catch (SqlException ex)
             {
@@ -223,14 +223,7 @@ namespace SouqSofra.API.Controllers
                 if (string.IsNullOrWhiteSpace(dto.DeliveryZoneId))
                     return BadRequest(new { message = "اختر منطقة توصيل متاحة أولاً." });
 
-                var zoneSettings = siteSettings
-                    .Where(setting => setting.Key == "DeliveryZones" || setting.Key == "DeliveryZonesChunkCount" || setting.Key.StartsWith("DeliveryZonesChunk_", StringComparison.Ordinal))
-                    .ToDictionary(setting => setting.Key, setting => setting.Value);
-                var zonesJson = zoneSettings.TryGetValue("DeliveryZonesChunkCount", out var countValue) &&
-                    int.TryParse(countValue, out var chunkCount) && chunkCount > 0
-                    ? string.Concat(Enumerable.Range(0, chunkCount).Select(index => zoneSettings.GetValueOrDefault($"DeliveryZonesChunk_{index}", string.Empty)))
-                    : zoneSettings.GetValueOrDefault("DeliveryZones", null);
-                var zones = ParseDeliveryZones(zonesJson);
+                var zones = OrderPricingService.DeliveryZones(siteSettings);
                 var zone = zones.FirstOrDefault(candidate => candidate.Id == dto.DeliveryZoneId && candidate.Enabled);
                 if (zone == null)
                     return BadRequest(new { message = "منطقة التوصيل المختارة غير متاحة. اختر منطقة أخرى." });
@@ -244,8 +237,28 @@ namespace SouqSofra.API.Controllers
                 deliveryAddress = $"توصيل - {zone.Emirate}، {zone.Name} - {dto.DeliveryAddress?.Trim()}{coordinates}";
             }
 
+            // Link the order to the signed-in customer. The id always comes from the auth cookie,
+            // never from the request body, and only when the CSRF header is present.
+            int? customerId = null;
+            if (Request.Headers[CustomerAuthDefaults.CsrfHeader] == "1")
+            {
+                var customerAuth = await HttpContext.AuthenticateAsync(CustomerAuthDefaults.Scheme);
+                if (customerAuth.Succeeded) customerId = customerAuth.Principal.CustomerId();
+            }
+            // Guests may browse and fill a cart, but placing an order needs an account whenever sign-in is available.
+            // (With no sign-in method configured, guest checkout keeps working.)
+            if (customerId == null && _customerAuthProviders.Any(provider => provider.IsEnabled))
+                return Unauthorized(new { code = "login_required", message = "سجّل الدخول لإتمام الطلب." });
+            var addressDetails = string.IsNullOrWhiteSpace(dto.DeliveryAddress) ? null : dto.DeliveryAddress.Trim();
+
             var order = new Order
             {
+                CustomerId = customerId,
+                DeliveryType = isPickup ? "pickup" : "delivery",
+                DeliveryZoneId = isPickup ? null : dto.DeliveryZoneId,
+                DeliveryLatitude = isPickup ? null : dto.DeliveryLatitude,
+                DeliveryLongitude = isPickup ? null : dto.DeliveryLongitude,
+                DeliveryAddressDetails = isPickup || addressDetails == null ? null : addressDetails.Length > 500 ? addressDetails[..500] : addressDetails,
                 CustomerName = customerName,
                 CustomerPhone = customerPhone,
                 CustomerEmail = customerEmail,
@@ -262,14 +275,7 @@ namespace SouqSofra.API.Controllers
 
             // Load every requested product and its options in one bounded set of queries.
             // The previous per-item lookup made checkout latency grow linearly with cart size.
-            var requestedProductIds = dto.Items.Select(item => item.ProductId).Distinct().ToArray();
-            var productsById = await _context.Products
-                .AsNoTracking()
-                .AsSplitQuery()
-                .Include(product => product.Variants)
-                .Include(product => product.Addons)
-                .Where(product => requestedProductIds.Contains(product.ProductId) && product.IsAvailable)
-                .ToDictionaryAsync(product => product.ProductId);
+            var productsById = await _pricing.LoadAvailableProductsAsync(dto.Items.Select(item => item.ProductId));
 
             decimal subTotal = 0;
             foreach (var item in dto.Items)
@@ -289,17 +295,13 @@ namespace SouqSofra.API.Controllers
                     if (variant == null)
                         return BadRequest(new { message = "اختيار الحجم غير صالح لهذا المنتج." });
 
-                    unitPrice = variant.Price;
+                    unitPrice = OrderPricingService.UnitPrice(prod, variant);
                     variantNameAr = variant.NameAr;
                     variantNameEn = variant.NameEn;
-                    if (variant.IsDefault && prod.DiscountPrice.HasValue && prod.DiscountPrice.Value > 0 && prod.DiscountPrice.Value < prod.BasePrice)
-                        unitPrice = decimal.Round(variant.Price * (prod.DiscountPrice.Value / prod.BasePrice), 2, MidpointRounding.AwayFromZero);
                 }
                 else
                 {
-                    unitPrice = prod.DiscountPrice.HasValue && prod.DiscountPrice.Value > 0 && prod.DiscountPrice.Value < prod.BasePrice
-                        ? prod.DiscountPrice.Value
-                        : prod.BasePrice;
+                    unitPrice = OrderPricingService.UnitPrice(prod, null);
                 }
 
                 var selectedAddonIds = item.AddonIds ?? new List<int>();
@@ -366,6 +368,7 @@ namespace SouqSofra.API.Controllers
             }
 
             order.OrderNumber = sequence.LastNumber.ToString(CultureInfo.InvariantCulture);
+            order.StatusHistory.Add(new OrderStatusHistory { Status = order.OrderStatus, ChangedAt = order.CreatedAt });
             _context.Orders.Add(order);
             try
             {
@@ -387,19 +390,55 @@ namespace SouqSofra.API.Controllers
         }
 
         /// <summary>
-        /// Public: the WhatsApp message for a saved order, built from what the server stored
-        /// (never from the browser's cart). Requires the order's secret view token.
+        /// Public: a WhatsApp message for a saved order, built from what the server stored (never from the browser's cart).
+        /// purpose=confirm (default) or payment-issue (with issue=cancelled|failed|session_error|expired). No side effects.
+        /// Requires the order's secret view token.
         /// </summary>
         [HttpGet("{orderId:int}/whatsapp")]
         [EnableRateLimiting("pageviews")]
-        public async Task<IActionResult> GetWhatsAppMessage(int orderId, [FromQuery] string? token, [FromQuery] string? lang)
+        public async Task<IActionResult> GetWhatsAppMessage(int orderId, [FromQuery] string? token, [FromQuery] string? lang,
+            [FromQuery] string? purpose, [FromQuery] string? issue)
         {
-            var order = await _context.Orders.AsNoTracking().AsSplitQuery()
-                .Include(o => o.Items).ThenInclude(item => item.Addons)
-                .FirstOrDefaultAsync(o => o.OrderId == orderId);
+            var order = await LoadOrderForWhatsAppAsync(orderId);
             if (order == null || !TokenMatches(order.ViewToken, token))
                 return NotFound(new { message = "الطلب غير موجود." });
 
+            var kind = string.Equals(purpose, "payment-issue", StringComparison.OrdinalIgnoreCase) ? WhatsAppPurpose.PaymentIssue : WhatsAppPurpose.Confirm;
+            return Ok(await WhatsAppLinkAsync(order, lang, kind, issue));
+        }
+
+        /// <summary>
+        /// Public: the customer confirms the order by opening the restaurant's WhatsApp. Records the first confirmation
+        /// time and returns the link. Requires the order's view token.
+        /// </summary>
+        [HttpPost("{orderId:int}/whatsapp/confirm")]
+        [EnableRateLimiting("pageviews")]
+        public async Task<IActionResult> ConfirmViaWhatsApp(int orderId, [FromQuery] string? token, [FromQuery] string? lang)
+        {
+            var order = await LoadOrderForWhatsAppAsync(orderId, tracked: true);
+            if (order == null || !TokenMatches(order.ViewToken, token))
+                return NotFound(new { message = "الطلب غير موجود." });
+            if (order.OrderStatus == "Cancelled" || order.PaymentStatus is PaymentStatuses.Cancelled or PaymentStatuses.Expired or PaymentStatuses.Refunded)
+                return Conflict(new { message = "تم إلغاء هذا الطلب." });
+            if (order.PaymentMethod == PaymentMethods.Card && order.AmountPaid <= 0)
+                return Conflict(new { message = "أكمل الدفع بالبطاقة أولاً، أو غيّر طريقة الدفع." });
+
+            if (order.WhatsAppConfirmedAt == null)
+            {
+                order.WhatsAppConfirmedAt = DateTime.UtcNow;
+                await _context.SaveChangesAsync();
+            }
+            return Ok(await WhatsAppLinkAsync(order, lang, WhatsAppPurpose.Confirm, null));
+        }
+
+        private Task<Order?> LoadOrderForWhatsAppAsync(int orderId, bool tracked = false)
+        {
+            var query = _context.Orders.AsSplitQuery().Include(o => o.Items).ThenInclude(item => item.Addons).Include(o => o.Customer);
+            return (tracked ? query : query.AsNoTracking()).FirstOrDefaultAsync(o => o.OrderId == orderId);
+        }
+
+        private async Task<object> WhatsAppLinkAsync(Order order, string? lang, WhatsAppPurpose purpose, string? issue)
+        {
             var settings = await _context.SiteSettings.AsNoTracking()
                 .Where(setting => setting.SettingKey == "WhatsApp")
                 .Select(setting => setting.SettingValue)
@@ -407,8 +446,10 @@ namespace SouqSofra.API.Controllers
             var phone = Regex.Replace(settings ?? string.Empty, "[^0-9]", string.Empty);
             if (phone.Length < 9) phone = DefaultWhatsAppNumber;
 
-            var message = WhatsAppOrderMessage.Build(order, english: string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase));
-            return Ok(new { phone, message, url = $"https://wa.me/{phone}?text={Uri.EscapeDataString(message)}" });
+            // Every message carries the signed-in account's name (the order owner's account).
+            var message = WhatsAppOrderMessage.Build(order, string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase),
+                purpose, order.Customer?.FullName, issue);
+            return new { phone, message, url = $"https://wa.me/{phone}?text={Uri.EscapeDataString(message)}", whatsAppConfirmedAt = Utc(order.WhatsAppConfirmedAt) };
         }
 
         /// <summary>
@@ -442,6 +483,8 @@ namespace SouqSofra.API.Controllers
                 order.PaymentStatus,
                 PaymentExpiresAt = Utc(order.PaymentExpiresAt),
                 order.CashCollectionPoint,
+                order.DeliveryType,
+                WhatsAppConfirmedAt = Utc(order.WhatsAppConfirmedAt),
                 order.DeliveryAddress,
                 order.SubTotal,
                 order.DeliveryFee,
@@ -570,34 +613,6 @@ namespace SouqSofra.API.Controllers
             return Regex.IsMatch(digits, "^5[0-9]{8}$") ? "+971" + digits : null;
         }
 
-        private static List<DeliveryZoneSetting> ParseDeliveryZones(string? json)
-        {
-            if (!string.IsNullOrWhiteSpace(json))
-            {
-                try
-                {
-                    var configured = JsonSerializer.Deserialize<List<DeliveryZoneSetting>>(json,
-                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                    if (configured != null)
-                    {
-                        if (!configured.Any(zone => zone.Enabled))
-                        {
-                            var defaultEmirates = new[] { "أبوظبي", "دبي", "الشارقة", "عجمان", "أم القيوين", "رأس الخيمة", "الفجيرة" };
-                            var defaults = defaultEmirates.Select((name, index) => new DeliveryZoneSetting($"uae-{index + 1}", name, name, 10m, true));
-                            return configured.Where(zone => !zone.Id.StartsWith("uae-", StringComparison.OrdinalIgnoreCase))
-                                .Concat(defaults).ToList();
-                        }
-                        return configured;
-                    }
-                }
-                catch (JsonException) { }
-            }
-
-            var emirates = new[] { "أبوظبي", "دبي", "الشارقة", "عجمان", "أم القيوين", "رأس الخيمة", "الفجيرة" };
-            return emirates.Select((name, index) => new DeliveryZoneSetting($"uae-{index + 1}", name, name, 10m, true)).ToList();
-        }
-
-        private sealed record DeliveryZoneSetting(string Id, string Emirate, string Name, decimal Fee, bool Enabled);
 
         [Authorize(Policy = "Permission:orders.update")]
         [HttpPatch("{id}/status")]
@@ -624,6 +639,8 @@ namespace SouqSofra.API.Controllers
                 if (order == null) return NotFound(new { message = "الطلب غير موجود." });
             }
 
+            if (order.OrderStatus != status)
+                _context.OrderStatusHistory.Add(new OrderStatusHistory { OrderId = order.OrderId, Status = status, ChangedAt = DateTime.UtcNow });
             order.OrderStatus = status;
             await _context.SaveChangesAsync();
 
