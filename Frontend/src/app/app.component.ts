@@ -7,6 +7,7 @@ import { BottomNavComponent } from './features/public/components/bottom-nav/bott
 import { LanguageService } from './core/services/language.service';
 import { ApiService } from './core/services/api.service';
 import { NotificationHostComponent } from './core/components/notification-host.component';
+import { CustomerAuthService } from './core/services/customer-auth.service';
 
 @Component({
   selector: 'app-root',
@@ -103,6 +104,7 @@ import { NotificationHostComponent } from './core/components/notification-host.c
 export class AppComponent implements OnInit {
   private api = inject(ApiService);
   language = inject(LanguageService);
+  private customerAuth = inject(CustomerAuthService);
   logoUrl = signal('assets/MAIN.jpg');
   announcement = signal('');
   announcementEn = signal('');
@@ -111,6 +113,8 @@ export class AppComponent implements OnInit {
   vatTrn = signal('');
   tradeLicense = signal('');
   ngOnInit() {
+    // Restore a signed-in customer from the HttpOnly session cookie (no-op for guests).
+    this.customerAuth.init().subscribe();
     this.trackPageView(this.router.url);
     this.router.events.subscribe(event => {
       if (event instanceof NavigationEnd) this.trackPageView(event.urlAfterRedirects);
