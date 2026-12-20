@@ -9,8 +9,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const router = inject(Router);
   const token = auth.getToken();
 
+  // Customer requests use their own cookie session (see customer.interceptor.ts), never the staff token.
+  const isCustomerRequest = req.url.includes('/api/customer');
+
   let authReq = req;
-  if (token) {
+  if (token && !isCustomerRequest) {
     authReq = req.clone({
       setHeaders: {
         Authorization: `Bearer ${token}`
@@ -21,7 +24,7 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   return next(authReq).pipe(
     catchError((error: HttpErrorResponse) => {
       // If unauthorized on a protected endpoint, clear auth and navigate to admin login
-      if (error.status === 401 && !req.url.includes('/auth/login')) {
+      if (error.status === 401 && !isCustomerRequest && !req.url.includes('/auth/login')) {
         auth.logout();
         router.navigate(['/admin/login']);
       }

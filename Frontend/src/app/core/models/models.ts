@@ -338,3 +338,133 @@ export interface OrderTracking {
   paymentTimeline: { status: PaymentStatus; at: string }[];
   serverTime: string;
 }
+
+// ── Customer accounts ─────────────────────────────────────────────
+export type CustomerAuthProvider = 'google' | 'email_password' | 'phone_otp';
+
+export interface CustomerProfile {
+  customerId: number;
+  fullName: string;
+  email?: string | null;
+  phoneNumber?: string | null;
+  avatarUrl?: string | null;
+  providers: CustomerAuthProvider[];
+}
+
+export interface CustomerAuthProviders {
+  providers: CustomerAuthProvider[];
+  googleClientId?: string | null;
+}
+
+export type CustomerOrderStatus = 'Pending' | 'Preparing' | 'OutForDelivery' | 'Completed' | 'Cancelled';
+
+export interface CustomerOrderSummary {
+  orderId: number;
+  orderNumber: string;
+  createdAt: string;
+  orderStatus: CustomerOrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  deliveryType?: 'delivery' | 'pickup' | null;
+  totalAmount: number;
+  itemCount: number;
+  items: { productNameAr: string; productNameEn: string; quantity: number }[];
+  isActive: boolean;
+  canReorder: boolean;
+}
+
+export interface CustomerOrderPage { total: number; page: number; pageSize: number; items: CustomerOrderSummary[]; }
+
+export interface CustomerOrderDetail {
+  orderId: number;
+  orderNumber: string;
+  createdAt: string;
+  orderStatus: CustomerOrderStatus;
+  isActive: boolean;
+  canReorder: boolean;
+  deliveryType?: 'delivery' | 'pickup' | null;
+  deliveryAddress: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string | null;
+  notes?: string | null;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  subTotal: number;
+  deliveryFee: number;
+  vatAmount: number;
+  totalAmount: number;
+  amountPaid: number;
+  amountRefunded: number;
+  hasReceipt: boolean;
+  viewToken: string;
+  steps: CustomerOrderStatus[];
+  timeline: { status: CustomerOrderStatus; at: string }[];
+  items: { productId: number; productNameAr: string; productNameEn: string; variantNameAr?: string; variantNameEn?: string; unitPrice: number; quantity: number; totalPrice: number; addons: { nameAr: string; nameEn: string; price: number }[] }[];
+}
+
+export type ReorderItemStatus = 'ok' | 'price_changed' | 'options_changed' | 'unavailable';
+
+export interface ReorderPreviewItem {
+  orderItemId: number;
+  productId: number;
+  variantId?: number | null;
+  nameAr: string;
+  nameEn: string;
+  variantNameAr?: string | null;
+  variantNameEn?: string | null;
+  imageUrl?: string | null;
+  quantity: number;
+  status: ReorderItemStatus;
+  reason?: 'product_unavailable' | 'variant_unavailable' | 'addon_unavailable' | null;
+  originalUnitPrice: number;
+  currentUnitPrice?: number | null;
+  currentLineTotal?: number | null;
+  addons: { addonId: number; nameAr: string; nameEn: string; originalPrice: number; currentPrice?: number | null; available: boolean }[];
+  availableAddonIds: number[];
+}
+
+export interface ReorderPreview {
+  sourceOrderId: number;
+  sourceOrderNumber: string;
+  items: ReorderPreviewItem[];
+  contact: { name: string; phone: string; email?: string | null };
+  delivery: {
+    type: 'delivery' | 'pickup';
+    zoneId?: string | null;
+    zoneAvailable: boolean;
+    zoneEmirate?: string | null;
+    zoneName?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    addressDetails?: string | null;
+    displayAddress: string;
+    originalFee: number;
+    currentFee: number;
+    ready: boolean;
+  };
+  paymentMethod: PaymentMethod;
+  paymentMethodAvailable: boolean;
+  notes?: string | null;
+  totals: { originalSubTotal: number; originalDeliveryFee: number; originalTotal: number; subTotal: number; deliveryFee: number; total: number; vatAmount: number };
+  hasUnavailableItems: boolean;
+  hasOptionChanges: boolean;
+  hasPriceChanges: boolean;
+  orderableItemCount: number;
+  canConfirmDirectly: boolean;
+  checkedAt: string;
+}
+
+/** Checkout details carried from a reorder into the cart page when the customer chooses "Edit details". */
+export interface CheckoutPrefill {
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string | null;
+  deliveryType: 'delivery' | 'pickup';
+  deliveryZoneId?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  addressText?: string | null;
+  notes?: string | null;
+  paymentMethod?: PaymentMethod | null;
+}

@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { RouterModule } from '@angular/router';
 import { LanguageService } from '../../../../core/services/language.service';
 import { CartService } from '../../../../core/services/cart.service';
+import { CustomerAuthService } from '../../../../core/services/customer-auth.service';
 
 @Component({
   selector: 'app-bottom-nav',
@@ -44,10 +45,10 @@ import { CartService } from '../../../../core/services/cart.service';
         <span class="text-[10px] mt-0.5">{{ language.t('الفروع', 'Branches') }}</span>
       </a>
 
-      <!-- Admin Dashboard -->
-      <a routerLink="/admin" routerLinkActive="text-primary font-bold" class="flex flex-col items-center justify-center p-1.5 text-gray-500 hover:text-primary transition-colors">
+      <!-- Customer account: My orders, or sign in -->
+      <a [routerLink]="customerAuth.isSignedIn() ? '/account/orders' : '/account/login'" routerLinkActive="text-primary font-bold" class="flex flex-col items-center justify-center p-1.5 text-gray-500 hover:text-primary transition-colors">
         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        <span class="text-[10px] mt-0.5">{{ language.t('الإدارة', 'Admin') }}</span>
+        <span class="text-[10px] mt-0.5">{{ customerAuth.isSignedIn() ? language.t('طلباتي', 'My orders') : language.t('دخول', 'Sign in') }}</span>
       </a>
 
     </nav>
@@ -56,4 +57,5 @@ import { CartService } from '../../../../core/services/cart.service';
 export class BottomNavComponent {
   cart = inject(CartService);
   language = inject(LanguageService);
+  customerAuth = inject(CustomerAuthService);
 }

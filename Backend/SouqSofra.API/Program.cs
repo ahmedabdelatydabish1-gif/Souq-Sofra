@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using SouqSofra.API.Services;
 using SouqSofra.Infrastructure.Payments;
+using SouqSofra.Infrastructure.CustomerAuth;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -127,7 +128,60 @@ builder.Services.AddAuthentication(options =>
                 context.Fail("The account is inactive or its role has changed. Please sign in again.");
         }
     };
+})
+// Storefront customers: a separate scheme with its own audience, read only from an HttpOnly cookie.
+// Staff tokens (audience SouqSofraApp) are never accepted here, and customer tokens never by staff endpoints.
+.AddJwtBearer(CustomerAuthDefaults.Scheme, options =>
+{
+    var customerAudience = builder.Configuration[$"{CustomerAuthOptions.SectionName}:Audience"] ?? "SouqSofraCustomer";
+    options.RequireHttpsMetadata = false;
+    options.MapInboundClaims = false;
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+        ValidIssuer = jwtIssuer,
+        ValidAudience = customerAudience,
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+        ClockSkew = TimeSpan.FromSeconds(30)
+    };
+    options.Events = new JwtBearerEvents
+    {
+        OnMessageReceived = context =>
+        {
+            context.Token = context.Request.Cookies[CustomerAuthDefaults.AccessCookie];
+            return Task.CompletedTask;
+        },
+        OnTokenValidated = async context =>
+        {
+            // Logout, refresh-token theft detection and disabled accounts take effect within seconds,
+            // not when the access token expires.
+            if (!Guid.TryParse(context.Principal?.FindFirst(CustomerAuthDefaults.SessionClaim)?.Value, out var sessionId))
+            {
+                context.Fail("Invalid customer session.");
+                return;
+            }
+            var cache = context.HttpContext.RequestServices.GetRequiredService<IMemoryCache>();
+            var active = await cache.GetOrCreateAsync($"customer-session:{sessionId}", async entry =>
+            {
+                entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(20);
+                var sessions = context.HttpContext.RequestServices.GetRequiredService<ICustomerSessionService>();
+                return await sessions.IsActiveAsync(sessionId, context.HttpContext.RequestAborted);
+            });
+            if (!active) context.Fail("The session has ended. Please sign in again.");
+        }
+    };
 });
+
+// Customer accounts. Each sign-in method is one ICustomerAuthProvider; add Email/Phone providers here later.
+builder.Services.Configure<CustomerAuthOptions>(builder.Configuration.GetSection(CustomerAuthOptions.SectionName));
+builder.Services.AddScoped<ICustomerAuthProvider, GoogleCustomerAuthProvider>();
+builder.Services.AddScoped<ICustomerAccountService, CustomerAccountService>();
+builder.Services.AddScoped<ICustomerSessionService, CustomerSessionService>();
+builder.Services.AddSingleton<CustomerTokenService>();
+builder.Services.AddScoped<OrderPricingService>();
 
 // Payments (docs/PAYMENT_PLAN.md)
 builder.Services.AddScoped<IPaymentMethodHandler, CashPaymentHandler>();
@@ -173,6 +227,16 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 300,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+    // Customer sign-in / token refresh: 30 per minute per IP address.
+    options.AddPolicy("customer-auth", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 30,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
             AutoReplenishment = true

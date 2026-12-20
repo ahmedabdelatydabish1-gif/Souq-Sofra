@@ -13,7 +13,9 @@ import { DEFAULT_DELIVERY_ZONES } from '../../../../core/data/default-delivery-z
 import { mergeDeliveryZones } from '../../../../core/utils/delivery-zone-settings';
 import { NotificationService } from '../../../../core/services/notification.service';
 import { RecentOrdersService } from '../../../../core/services/recent-orders.service';
-import { PaymentMethod } from '../../../../core/models/models';
+import { CheckoutPrefill, PaymentMethod } from '../../../../core/models/models';
+import { CheckoutPrefillService } from '../../../../core/services/customer-orders.service';
+import { CustomerAuthService } from '../../../../core/services/customer-auth.service';
 
 @Component({
   selector: 'app-cart-page',
@@ -235,7 +237,11 @@ export class CartPageComponent implements OnInit {
   private notifications = inject(NotificationService);
   private router = inject(Router);
   private recentOrders = inject(RecentOrdersService);
+  private checkoutPrefill = inject(CheckoutPrefillService);
+  private customerAuth = inject(CustomerAuthService);
   language = inject(LanguageService);
+  /** Set when the customer came from "Order again → Edit details". */
+  private prefill: CheckoutPrefill | null = null;
   locationService = inject(LocationService);
   readonly emirates = ['أبوظبي', 'دبي', 'الشارقة', 'عجمان', 'أم القيوين', 'رأس الخيمة', 'الفجيرة'];
   zones = signal<DeliveryZone[]>(DEFAULT_DELIVERY_ZONES);
@@ -278,6 +284,7 @@ export class CartPageComponent implements OnInit {
   paymentMethod = signal<PaymentMethod | null>(null);
 
   ngOnInit() {
+    this.applyPrefill();
     this.api.getSettings().subscribe({ next: settings => {
       const allowed: PaymentMethod[] = ['Card', 'Cash', 'WhatsApp'];
       const cardReady = settings['CardPaymentsAvailable'] === 'true';
@@ -291,6 +298,7 @@ export class CartPageComponent implements OnInit {
       this.zones.set(mergeDeliveryZones(zones));
       this.zonesLoading.set(false);
       this.zonesLoadError.set(false);
+      this.applyPrefillZone();
       this.onZoneChange();
     }, error: () => {
       this.zonesLoading.set(false);
@@ -302,6 +310,41 @@ export class CartPageComponent implements OnInit {
       this.latitude.set(this.locationService.selectedCoordinates()!.latitude);
       this.longitude.set(this.locationService.selectedCoordinates()!.longitude);
     }
+  }
+
+  /** Fills checkout from a reorder, or the signed-in customer's profile. */
+  private applyPrefill() {
+    this.prefill = this.checkoutPrefill.take();
+    const p = this.prefill;
+    if (p) {
+      this.customerName = p.customerName || '';
+      this.customerPhone = p.customerPhone || '';
+      this.customerEmail = p.customerEmail || '';
+      this.customerNotes = p.notes || '';
+      if (p.paymentMethod) this.paymentMethod.set(p.paymentMethod);
+      if (p.deliveryType === 'delivery' && p.latitude != null && p.longitude != null) {
+        // The saved address text already includes the map label, so it becomes the location label as is.
+        this.locationService.saveCoordinates(p.latitude, p.longitude, p.addressText || undefined);
+      }
+      this.deliveryType.set(p.deliveryType);
+      this.applyPrefillZone();
+      return;
+    }
+    this.customerAuth.init().subscribe(profile => {
+      if (!profile) return;
+      if (!this.customerName) this.customerName = profile.fullName;
+      if (!this.customerEmail && profile.email) this.customerEmail = profile.email;
+      if (!this.customerPhone && profile.phoneNumber) this.customerPhone = profile.phoneNumber;
+    });
+  }
+
+  private applyPrefillZone() {
+    const zoneId = this.prefill?.deliveryType === 'delivery' ? this.prefill.deliveryZoneId : null;
+    if (!zoneId) return;
+    const zone = this.zones().find(candidate => candidate.id === zoneId && candidate.enabled);
+    if (!zone) return;
+    this.selectedEmirate = this.emirates.find(name => this.normalizeName(name) === this.normalizeName(zone.emirate)) ?? zone.emirate;
+    this.selectedZoneId = zone.id;
   }
 
   openAddressPicker() {

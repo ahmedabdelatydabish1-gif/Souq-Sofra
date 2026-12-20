@@ -271,6 +271,8 @@ namespace SouqSofra.Infrastructure.Payments
 
             var now = DateTime.UtcNow;
             Transition(order, PaymentStatuses.Cancelled, actor, string.IsNullOrWhiteSpace(notes) ? NoShowMarker : $"{NoShowMarker}: {notes}", now);
+            if (order.OrderStatus != "Cancelled")
+                _context.OrderStatusHistory.Add(new OrderStatusHistory { OrderId = order.OrderId, Status = "Cancelled", ChangedAt = now });
             order.OrderStatus = "Cancelled";
             return await SaveAsync(order, cancellationToken);
         }
@@ -298,7 +300,11 @@ namespace SouqSofra.Infrastructure.Payments
                 Transition(order, PaymentStatuses.Expired, PaymentActor.System, "Payment time ran out", now);
                 order.PaymentExpiresAt = null;
                 // The order never reached the kitchen, so take it off the active list.
-                if (order.OrderStatus == "Pending") order.OrderStatus = "Cancelled";
+                if (order.OrderStatus == "Pending")
+                {
+                    order.OrderStatus = "Cancelled";
+                    _context.OrderStatusHistory.Add(new OrderStatusHistory { OrderId = order.OrderId, Status = "Cancelled", ChangedAt = now });
+                }
             }
 
             if (due.Count == 0) return 0;

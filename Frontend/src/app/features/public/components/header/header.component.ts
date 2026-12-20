@@ -8,6 +8,7 @@ import { LocationService } from '../../../../core/services/location.service';
 import { ApiService } from '../../../../core/services/api.service';
 import { LanguageService } from '../../../../core/services/language.service';
 import { DeliveryMapComponent } from '../delivery-map/delivery-map.component';
+import { CustomerAuthService } from '../../../../core/services/customer-auth.service';
 
 @Component({
   selector: 'app-header',
@@ -113,16 +114,21 @@ import { DeliveryMapComponent } from '../delivery-map/delivery-map.component';
               </a>
             </div>
 
-            <!-- Login / Admin Button -->
-            <div class="hidden md:block bg-primary rounded-[24px] w-[44px] h-[42px] md:flex items-center justify-center">
+            <!-- Customer account: My orders when signed in, otherwise sign in / sign up -->
+            <div class="hidden md:block bg-primary rounded-[24px] w-[44px] h-[42px] md:flex items-center justify-center overflow-hidden">
               <a
                 class="hidden md:flex p-2 rounded-full transition-colors text-white"
-                routerLink="/admin/login"
-                [attr.title]="language.t('لوحة الإدارة', 'Admin dashboard')">
+                [routerLink]="customerAuth.isSignedIn() ? '/account/orders' : '/account/login'"
+                [attr.title]="customerAuth.isSignedIn() ? language.t('طلباتي', 'My orders') : language.t('تسجيل الدخول', 'Sign in')"
+                [attr.aria-label]="customerAuth.isSignedIn() ? language.t('طلباتي', 'My orders') : language.t('تسجيل الدخول', 'Sign in')">
+                @if (customerAuth.customer()?.avatarUrl) {
+                  <img [src]="customerAuth.customer()!.avatarUrl" alt="" referrerpolicy="no-referrer" class="h-[30px] w-[30px] rounded-full object-cover">
+                } @else {
                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-user" aria-hidden="true">
                   <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
                   <circle cx="12" cy="7" r="4"></circle>
                 </svg>
+                }
               </a>
             </div>
           </div>
@@ -252,6 +258,7 @@ import { DeliveryMapComponent } from '../delivery-map/delivery-map.component';
 })
 export class HeaderComponent implements OnInit {
   cart = inject(CartService);
+  customerAuth = inject(CustomerAuthService);
   locationService = inject(LocationService);
   private api = inject(ApiService);
   logo = signal('assets/MAIN.jpg');

@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard, roleGuard } from './core/guards/auth.guard';
+import { customerGuard } from './core/guards/customer.guard';
 
 export const routes: Routes = [
   // Public storefront screens load only when the visitor opens them.
@@ -18,6 +19,13 @@ export const routes: Routes = [
   { path: 'order/:id', loadComponent: () => import('./features/public/pages/order-status/order-status.component').then(m => m.OrderStatusComponent) },
   { path: 'payment/success', loadComponent: () => import('./features/public/pages/payment-return/payment-return.component').then(m => m.PaymentReturnComponent) },
   { path: 'payment/cancel', loadComponent: () => import('./features/public/pages/payment-return/payment-return.component').then(m => m.PaymentReturnComponent) },
+
+  // Customer account
+  { path: 'account/login', loadComponent: () => import('./features/account/pages/customer-login.component').then(m => m.CustomerLoginComponent) },
+  { path: 'account/orders', canActivate: [customerGuard], loadComponent: () => import('./features/account/pages/my-orders.component').then(m => m.MyOrdersComponent) },
+  { path: 'account/orders/:id', canActivate: [customerGuard], loadComponent: () => import('./features/account/pages/my-order-detail.component').then(m => m.MyOrderDetailComponent) },
+  { path: 'account/orders/:id/reorder', canActivate: [customerGuard], loadComponent: () => import('./features/account/pages/reorder-review.component').then(m => m.ReorderReviewComponent) },
+  { path: 'account', redirectTo: 'account/orders', pathMatch: 'full' },
 
   // Admin routes remain protected; their screen code is fetched only after navigation.
   { path: 'admin/login', loadComponent: () => import('./features/admin/pages/login/admin-login.component').then(m => m.AdminLoginComponent) },
