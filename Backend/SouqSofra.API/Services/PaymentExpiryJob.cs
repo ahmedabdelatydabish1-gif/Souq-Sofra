@@ -2,7 +2,7 @@ using SouqSofra.Infrastructure.Payments;
 
 namespace SouqSofra.API.Services
 {
-    /// <summary>Every minute, expires card and WhatsApp orders that were not paid in time.</summary>
+    /// <summary>Every minute: recovers card payments whose webhook was lost, then expires card and WhatsApp orders that were not paid in time.</summary>
     public sealed class PaymentExpiryJob : BackgroundService
     {
         private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
@@ -24,6 +24,9 @@ namespace SouqSofra.API.Services
                 {
                     using var scope = _scopeFactory.CreateScope();
                     var payments = scope.ServiceProvider.GetRequiredService<IPaymentService>();
+                    // First ask Stripe about checkouts whose webhook has not arrived, so a paid order is never expired as unpaid.
+                    var recovered = await payments.ReconcileCardCheckoutsAsync(null, TimeSpan.FromMinutes(1), stoppingToken);
+                    if (recovered > 0) _logger.LogWarning("Recovered {Count} card payments whose webhook did not arrive. Check the Stripe webhook setup.", recovered);
                     var expired = await payments.ExpireDueAsync(DateTime.UtcNow, stoppingToken);
                     if (expired > 0) _logger.LogInformation("Expired {Count} unpaid orders.", expired);
                 }

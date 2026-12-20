@@ -29,6 +29,7 @@ namespace SouqSofra.API.Controllers
         private readonly ICardPaymentGateway _cardGateway;
         private readonly ICustomerNotificationQueue _notifications;
         private readonly OrderPricingService _pricing;
+        private readonly IEnumerable<SouqSofra.Infrastructure.CustomerAuth.ICustomerAuthProvider> _customerAuthProviders;
 
         /// <summary>Kitchen/delivery statuses staff may set.</summary>
         private static readonly string[] OrderStatuses = ["Pending", "Preparing", "OutForDelivery", "Completed", "Cancelled"];
@@ -38,8 +39,10 @@ namespace SouqSofra.API.Controllers
         private const int NoShowLookbackDays = 90;
 
         public OrdersController(AppDbContext context, IMemoryCache cache, ILogger<OrdersController> logger, IPaymentService payments,
-            ICardPaymentGateway cardGateway, ICustomerNotificationQueue notifications, OrderPricingService pricing)
+            ICardPaymentGateway cardGateway, ICustomerNotificationQueue notifications, OrderPricingService pricing,
+            IEnumerable<SouqSofra.Infrastructure.CustomerAuth.ICustomerAuthProvider> customerAuthProviders)
         {
+            _customerAuthProviders = customerAuthProviders;
             _pricing = pricing;
             _cardGateway = cardGateway;
             _notifications = notifications;
@@ -234,7 +237,7 @@ namespace SouqSofra.API.Controllers
                 deliveryAddress = $"توصيل - {zone.Emirate}، {zone.Name} - {dto.DeliveryAddress?.Trim()}{coordinates}";
             }
 
-            // Link the order to the signed-in customer, if any. The id always comes from the auth cookie,
+            // Link the order to the signed-in customer. The id always comes from the auth cookie,
             // never from the request body, and only when the CSRF header is present.
             int? customerId = null;
             if (Request.Headers[CustomerAuthDefaults.CsrfHeader] == "1")
@@ -242,6 +245,10 @@ namespace SouqSofra.API.Controllers
                 var customerAuth = await HttpContext.AuthenticateAsync(CustomerAuthDefaults.Scheme);
                 if (customerAuth.Succeeded) customerId = customerAuth.Principal.CustomerId();
             }
+            // Guests may browse and fill a cart, but placing an order needs an account whenever sign-in is available.
+            // (With no sign-in method configured, guest checkout keeps working.)
+            if (customerId == null && _customerAuthProviders.Any(provider => provider.IsEnabled))
+                return Unauthorized(new { code = "login_required", message = "سجّل الدخول لإتمام الطلب." });
             var addressDetails = string.IsNullOrWhiteSpace(dto.DeliveryAddress) ? null : dto.DeliveryAddress.Trim();
 
             var order = new Order
@@ -383,19 +390,55 @@ namespace SouqSofra.API.Controllers
         }
 
         /// <summary>
-        /// Public: the WhatsApp message for a saved order, built from what the server stored
-        /// (never from the browser's cart). Requires the order's secret view token.
+        /// Public: a WhatsApp message for a saved order, built from what the server stored (never from the browser's cart).
+        /// purpose=confirm (default) or payment-issue (with issue=cancelled|failed|session_error|expired). No side effects.
+        /// Requires the order's secret view token.
         /// </summary>
         [HttpGet("{orderId:int}/whatsapp")]
         [EnableRateLimiting("pageviews")]
-        public async Task<IActionResult> GetWhatsAppMessage(int orderId, [FromQuery] string? token, [FromQuery] string? lang)
+        public async Task<IActionResult> GetWhatsAppMessage(int orderId, [FromQuery] string? token, [FromQuery] string? lang,
+            [FromQuery] string? purpose, [FromQuery] string? issue)
         {
-            var order = await _context.Orders.AsNoTracking().AsSplitQuery()
-                .Include(o => o.Items).ThenInclude(item => item.Addons)
-                .FirstOrDefaultAsync(o => o.OrderId == orderId);
+            var order = await LoadOrderForWhatsAppAsync(orderId);
             if (order == null || !TokenMatches(order.ViewToken, token))
                 return NotFound(new { message = "الطلب غير موجود." });
 
+            var kind = string.Equals(purpose, "payment-issue", StringComparison.OrdinalIgnoreCase) ? WhatsAppPurpose.PaymentIssue : WhatsAppPurpose.Confirm;
+            return Ok(await WhatsAppLinkAsync(order, lang, kind, issue));
+        }
+
+        /// <summary>
+        /// Public: the customer confirms the order by opening the restaurant's WhatsApp. Records the first confirmation
+        /// time and returns the link. Requires the order's view token.
+        /// </summary>
+        [HttpPost("{orderId:int}/whatsapp/confirm")]
+        [EnableRateLimiting("pageviews")]
+        public async Task<IActionResult> ConfirmViaWhatsApp(int orderId, [FromQuery] string? token, [FromQuery] string? lang)
+        {
+            var order = await LoadOrderForWhatsAppAsync(orderId, tracked: true);
+            if (order == null || !TokenMatches(order.ViewToken, token))
+                return NotFound(new { message = "الطلب غير موجود." });
+            if (order.OrderStatus == "Cancelled" || order.PaymentStatus is PaymentStatuses.Cancelled or PaymentStatuses.Expired or PaymentStatuses.Refunded)
+                return Conflict(new { message = "تم إلغاء هذا الطلب." });
+            if (order.PaymentMethod == PaymentMethods.Card && order.AmountPaid <= 0)
+                return Conflict(new { message = "أكمل الدفع بالبطاقة أولاً، أو غيّر طريقة الدفع." });
+
+            if (order.WhatsAppConfirmedAt == null)
+            {
+                order.WhatsAppConfirmedAt = DateTime.UtcNow;
+                await _context.SaveChangesAsync();
+            }
+            return Ok(await WhatsAppLinkAsync(order, lang, WhatsAppPurpose.Confirm, null));
+        }
+
+        private Task<Order?> LoadOrderForWhatsAppAsync(int orderId, bool tracked = false)
+        {
+            var query = _context.Orders.AsSplitQuery().Include(o => o.Items).ThenInclude(item => item.Addons).Include(o => o.Customer);
+            return (tracked ? query : query.AsNoTracking()).FirstOrDefaultAsync(o => o.OrderId == orderId);
+        }
+
+        private async Task<object> WhatsAppLinkAsync(Order order, string? lang, WhatsAppPurpose purpose, string? issue)
+        {
             var settings = await _context.SiteSettings.AsNoTracking()
                 .Where(setting => setting.SettingKey == "WhatsApp")
                 .Select(setting => setting.SettingValue)
@@ -403,8 +446,10 @@ namespace SouqSofra.API.Controllers
             var phone = Regex.Replace(settings ?? string.Empty, "[^0-9]", string.Empty);
             if (phone.Length < 9) phone = DefaultWhatsAppNumber;
 
-            var message = WhatsAppOrderMessage.Build(order, english: string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase));
-            return Ok(new { phone, message, url = $"https://wa.me/{phone}?text={Uri.EscapeDataString(message)}" });
+            // Every message carries the signed-in account's name (the order owner's account).
+            var message = WhatsAppOrderMessage.Build(order, string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase),
+                purpose, order.Customer?.FullName, issue);
+            return new { phone, message, url = $"https://wa.me/{phone}?text={Uri.EscapeDataString(message)}", whatsAppConfirmedAt = Utc(order.WhatsAppConfirmedAt) };
         }
 
         /// <summary>
@@ -438,6 +483,8 @@ namespace SouqSofra.API.Controllers
                 order.PaymentStatus,
                 PaymentExpiresAt = Utc(order.PaymentExpiresAt),
                 order.CashCollectionPoint,
+                order.DeliveryType,
+                WhatsAppConfirmedAt = Utc(order.WhatsAppConfirmedAt),
                 order.DeliveryAddress,
                 order.SubTotal,
                 order.DeliveryFee,

@@ -282,7 +282,7 @@ export class ReorderReviewComponent implements OnInit {
         if (order.nextAction === 'redirect') {
           this.api.createCardSession(order.orderId, order.viewToken).subscribe({
             next: session => { window.location.href = session.url; },
-            error: () => { this.submitting.set(false); this.router.navigate(['/order', order.orderId], { queryParams: { t: order.viewToken } }); }
+            error: () => { this.submitting.set(false); this.router.navigate(['/payment/cancel'], { queryParams: { orderId: order.orderId, t: order.viewToken, reason: 'session_error' } }); }
           });
           return;
         }

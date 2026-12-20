@@ -24,6 +24,7 @@
   <ItemGroup>
     <ProjectReference Include="..\SouqSofra.Infrastructure\SouqSofra.Infrastructure.csproj" />
     <ProjectReference Include="..\SouqSofra.Domain\SouqSofra.Domain.csproj" />
+    <ProjectReference Include="..\SouqSofra.API\SouqSofra.API.csproj" />
   </ItemGroup>
 
 </Project>

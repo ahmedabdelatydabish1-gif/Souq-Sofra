@@ -455,6 +455,9 @@ namespace SouqSofra.Infrastructure.Migrations
                         .HasColumnType("nvarchar(64)")
                         .HasDefaultValue("");
 
+                    b.Property<DateTime?>("WhatsAppConfirmedAt")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("OrderId");
 
                     b.HasIndex("BranchId");

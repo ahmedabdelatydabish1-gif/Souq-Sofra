@@ -8,6 +8,8 @@ using SouqSofra.Infrastructure.Payments;
 
 namespace SouqSofra.API.Controllers
 {
+    public record ChangePaymentMethodDto(string? PaymentMethod);
+
     /// <summary>
     /// "My Orders" for signed-in customers. Every query is filtered by the customer id from the auth cookie,
     /// so a customer can never read another customer's order, even by guessing ids (they get 404, not 403).
@@ -16,8 +18,35 @@ namespace SouqSofra.API.Controllers
     [Route("api/customer/orders")]
     [Authorize(AuthenticationSchemes = CustomerAuthDefaults.Scheme)]
     [RequireCustomerCsrfHeader]
-    public class CustomerOrdersController(AppDbContext db, OrderPricingService pricing, ICardPaymentGateway cardGateway) : ControllerBase
+    public class CustomerOrdersController(AppDbContext db, OrderPricingService pricing, ICardPaymentGateway cardGateway, IPaymentService payments) : ControllerBase
     {
+        private const int MaxNoShowsForCash = 2;
+        private const int NoShowLookbackDays = 90;
+
+        /// <summary>What the customer may do with an order right now. One place, used by list, detail and the actions.</summary>
+        public sealed record OrderActions(bool NeedsConfirmation, bool PaymentProblem, bool CanCancel, bool CanRetryPayment, bool CanChangePaymentMethod);
+
+        public static OrderActions ActionsFor(Order o, bool cardGatewayReady)
+        {
+            var closed = o.OrderStatus is "Cancelled" or "Completed" ||
+                o.PaymentStatus is PaymentStatuses.Cancelled or PaymentStatuses.Expired or PaymentStatuses.Refunded;
+            var kitchenNotStarted = o.OrderStatus == "Pending" && !closed;
+            var isCard = o.PaymentMethod == PaymentMethods.Card;
+            // Card order created but not paid (page closed, payment failed, or the page never opened).
+            var paymentProblem = kitchenNotStarted && isCard && o.AmountPaid <= 0 &&
+                o.PaymentStatus is PaymentStatuses.AwaitingPayment or PaymentStatuses.Failed;
+            // Every order is confirmed on WhatsApp; card orders only once they are paid.
+            var needsConfirmation = kitchenNotStarted && o.WhatsAppConfirmedAt == null && (!isCard || o.PaymentStatus == PaymentStatuses.Paid);
+            var paidUnconfirmed = kitchenNotStarted && isCard && o.PaymentStatus == PaymentStatuses.Paid && o.WhatsAppConfirmedAt == null;
+            var notExpired = o.PaymentExpiresAt == null || o.PaymentExpiresAt > DateTime.UtcNow;
+            return new OrderActions(
+                NeedsConfirmation: needsConfirmation,
+                PaymentProblem: paymentProblem,
+                CanCancel: paymentProblem || paidUnconfirmed,
+                CanRetryPayment: paymentProblem && cardGatewayReady && notExpired,
+                CanChangePaymentMethod: paymentProblem);
+        }
+
         public static readonly string[] ActiveStatuses = ["Pending", "Preparing", "OutForDelivery"];
         public static readonly string[] ReorderableStatuses = ["Completed", "Cancelled"];
 
@@ -52,6 +81,9 @@ namespace SouqSofra.API.Controllers
                     o.PaymentStatus,
                     o.DeliveryType,
                     o.TotalAmount,
+                    o.AmountPaid,
+                    o.WhatsAppConfirmedAt,
+                    o.PaymentExpiresAt,
                     itemCount = o.Items.Sum(i => (int?)i.Quantity) ?? 0,
                     items = o.Items.OrderBy(i => i.OrderItemId).Take(3).Select(i => new { i.ProductNameAr, i.ProductNameEn, i.Quantity }).ToList()
                 })
@@ -64,6 +96,11 @@ namespace SouqSofra.API.Controllers
                 pageSize,
                 items = orders.Select(o => new
                 {
+                    actions = ActionsFor(new Order
+                    {
+                        OrderStatus = o.OrderStatus, PaymentMethod = o.PaymentMethod, PaymentStatus = o.PaymentStatus,
+                        AmountPaid = o.AmountPaid, WhatsAppConfirmedAt = o.WhatsAppConfirmedAt, PaymentExpiresAt = o.PaymentExpiresAt
+                    }, cardGateway.IsConfigured),
                     o.OrderId,
                     o.OrderNumber,
                     createdAt = Utc(o.CreatedAt),
@@ -90,8 +127,13 @@ namespace SouqSofra.API.Controllers
             // Orders placed before status history existed: at least show when they were received.
             if (history.Count == 0) history.Add(new OrderStatusHistory { Status = "Pending", ChangedAt = order.CreatedAt });
 
+            var actions = ActionsFor(order, cardGateway.IsConfigured);
             return Ok(new
             {
+                actions,
+                alternativePaymentMethods = actions.CanChangePaymentMethod ? await AlternativeMethodsAsync(order) : [],
+                whatsAppConfirmedAt = order.WhatsAppConfirmedAt.HasValue ? Utc(order.WhatsAppConfirmedAt.Value) : (DateTime?)null,
+                order.CashCollectionPoint,
                 order.OrderId,
                 order.OrderNumber,
                 createdAt = Utc(order.CreatedAt),
@@ -274,6 +316,67 @@ namespace SouqSofra.API.Controllers
                 canConfirmDirectly = orderableCount > 0 && deliveryReady && paymentAvailable,
                 checkedAt = DateTime.UtcNow
             });
+        }
+
+        /// <summary>
+        /// Customer cancels a card order the kitchen has not started: unpaid, or paid but not yet confirmed on WhatsApp.
+        /// Paid orders are refunded in full through the payment provider (the card refund may finish a little later).
+        /// </summary>
+        [HttpPost("{orderId:int}/cancel")]
+        public async Task<IActionResult> Cancel(int orderId, CancellationToken cancellationToken)
+        {
+            var order = await LoadOwnedOrderAsync(orderId, cancellationToken);
+            if (order == null) return NotFound(new { message = "الطلب غير موجود." });
+            if (!ActionsFor(order, cardGateway.IsConfigured).CanCancel)
+                return Conflict(new { message = "لا يمكن إلغاء هذا الطلب من الموقع. تواصل مع المطعم على واتساب." });
+
+            var wasPaid = order.AmountPaid > 0;
+            var result = await payments.CancelAsync(orderId, "Cancelled by customer", PaymentActor.Customer, cancellationToken: cancellationToken);
+            if (!result.Success)
+                return result.Conflict ? Conflict(new { message = result.Error }) : BadRequest(new { message = result.Error });
+
+            var tracked = result.Order ?? await db.Orders.FirstAsync(o => o.OrderId == orderId, cancellationToken);
+            if (tracked.OrderStatus != "Cancelled")
+            {
+                tracked.OrderStatus = "Cancelled";
+                db.OrderStatusHistory.Add(new OrderStatusHistory { OrderId = orderId, Status = "Cancelled", ChangedAt = DateTime.UtcNow });
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            var refund = !wasPaid ? "none" : tracked.PaymentStatus == PaymentStatuses.Refunded ? "refunded" : "pending";
+            return Ok(new { success = true, orderStatus = tracked.OrderStatus, paymentStatus = tracked.PaymentStatus, refund });
+        }
+
+        /// <summary>Customer switches an unpaid card order to Cash or WhatsApp, under the same rules as checkout.</summary>
+        [HttpPost("{orderId:int}/payment-method")]
+        public async Task<IActionResult> ChangePaymentMethod(int orderId, [FromBody] ChangePaymentMethodDto dto, CancellationToken cancellationToken)
+        {
+            var order = await LoadOwnedOrderAsync(orderId, cancellationToken);
+            if (order == null) return NotFound(new { message = "الطلب غير موجود." });
+            if (!ActionsFor(order, cardGateway.IsConfigured).CanChangePaymentMethod)
+                return Conflict(new { message = "لا يمكن تغيير طريقة الدفع لهذا الطلب." });
+
+            var method = PaymentMethods.Normalize(dto.PaymentMethod);
+            if (method == null || !(await AlternativeMethodsAsync(order)).Contains(method))
+                return BadRequest(new { message = "طريقة الدفع المختارة غير متاحة لهذا الطلب." });
+
+            var result = await payments.ChangeCardOrderMethodAsync(orderId, method, PaymentActor.Customer, cancellationToken);
+            if (!result.Success)
+                return result.Conflict ? Conflict(new { message = result.Error }) : BadRequest(new { message = result.Error });
+            return Ok(new { success = true, paymentMethod = result.Order!.PaymentMethod, paymentStatus = result.Order.PaymentStatus });
+        }
+
+        /// <summary>Non-card methods this order could switch to: enabled, within the cash limit, and no repeated cash no-shows.</summary>
+        private async Task<string[]> AlternativeMethodsAsync(Order order)
+        {
+            var settings = PaymentSettings.From(await pricing.GetSiteSettingsAsync());
+            var methods = new List<string>();
+            if (settings.IsEnabled(PaymentMethods.Cash) &&
+                (settings.CashMaxOrderAmount is not { } max || order.TotalAmount <= max) &&
+                await payments.CountRecentNoShowsAsync(order.CustomerPhone, NoShowLookbackDays) < MaxNoShowsForCash)
+                methods.Add(PaymentMethods.Cash);
+            if (settings.IsEnabled(PaymentMethods.WhatsApp)) methods.Add(PaymentMethods.WhatsApp);
+            return methods.ToArray();
         }
 
         private Task<Order?> LoadOwnedOrderAsync(int orderId, CancellationToken cancellationToken)

@@ -327,6 +327,8 @@ export interface OrderTracking {
   paymentStatus: PaymentStatus;
   paymentExpiresAt?: string | null;
   cashCollectionPoint?: 'Branch' | 'Driver' | null;
+  deliveryType?: 'delivery' | 'pickup' | null;
+  whatsAppConfirmedAt?: string | null;
   deliveryAddress: string;
   subTotal: number;
   deliveryFee: number;
@@ -358,6 +360,15 @@ export interface CustomerAuthProviders {
 
 export type CustomerOrderStatus = 'Pending' | 'Preparing' | 'OutForDelivery' | 'Completed' | 'Cancelled';
 
+/** What the customer may do with an order now (computed by the API). */
+export interface CustomerOrderActions {
+  needsConfirmation: boolean;
+  paymentProblem: boolean;
+  canCancel: boolean;
+  canRetryPayment: boolean;
+  canChangePaymentMethod: boolean;
+}
+
 export interface CustomerOrderSummary {
   orderId: number;
   orderNumber: string;
@@ -371,11 +382,16 @@ export interface CustomerOrderSummary {
   items: { productNameAr: string; productNameEn: string; quantity: number }[];
   isActive: boolean;
   canReorder: boolean;
+  actions: CustomerOrderActions;
 }
 
 export interface CustomerOrderPage { total: number; page: number; pageSize: number; items: CustomerOrderSummary[]; }
 
 export interface CustomerOrderDetail {
+  actions: CustomerOrderActions;
+  alternativePaymentMethods: PaymentMethod[];
+  whatsAppConfirmedAt?: string | null;
+  cashCollectionPoint?: 'Branch' | 'Driver' | null;
   orderId: number;
   orderNumber: string;
   createdAt: string;
