@@ -24,7 +24,17 @@ namespace SouqSofra.Infrastructure.Payments
         Task ExpireCheckoutAsync(string sessionId, CancellationToken cancellationToken);
 
         Task<CardRefund> RefundAsync(string paymentIntentId, decimal amount, int orderId, string reason, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Asks the provider for a checkout's current state, so a payment is not lost when its webhook never arrives.
+        /// Null when the provider cannot say (not configured, or unknown session).
+        /// </summary>
+        Task<CardCheckoutState?> GetCheckoutStateAsync(string sessionId, CancellationToken cancellationToken) => Task.FromResult<CardCheckoutState?>(null);
     }
+
+    /// <param name="Paid">The customer paid.</param>
+    /// <param name="Ended">The checkout can no longer be paid (expired, or completed without payment).</param>
+    public sealed record CardCheckoutState(bool Paid, bool Ended, string? PaymentIntentId, decimal AmountTotal);
 
     /// <summary>Settings section "Stripe" (user-secrets or environment variables, never the repo).</summary>
     public sealed class StripeOptions
@@ -122,6 +132,25 @@ namespace SouqSofra.Infrastructure.Payments
                 }
             }, new RequestOptions { IdempotencyKey = $"refund-{orderId}-{Guid.NewGuid():N}" }, cancellationToken);
             return new CardRefund(refund.Id, refund.Status == "succeeded", refund.Status is "failed" or "canceled");
+        }
+
+        public async Task<CardCheckoutState?> GetCheckoutStateAsync(string sessionId, CancellationToken cancellationToken)
+        {
+            if (_client == null || string.IsNullOrWhiteSpace(sessionId)) return null;
+            try
+            {
+                var session = await new SessionService(_client).GetAsync(sessionId, cancellationToken: cancellationToken);
+                var paid = session.PaymentStatus == "paid";
+                return new CardCheckoutState(
+                    paid,
+                    Ended: !paid && session.Status is "expired" or "complete",
+                    session.PaymentIntentId,
+                    FromMinorUnits(session.AmountTotal));
+            }
+            catch (StripeException ex) when (ex.StripeError?.Code == "resource_missing")
+            {
+                return null;
+            }
         }
 
         /// <summary>Checks the webhook signature and parses the event. Throws <see cref="StripeException"/> when the signature is wrong.</summary>

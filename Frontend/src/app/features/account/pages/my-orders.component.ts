@@ -66,6 +66,11 @@ type Scope = 'active' | 'past';
                       <div class="flex flex-wrap items-center gap-2">
                         <h2 class="font-baloo text-lg font-extrabold text-primaryDark">{{ language.t('طلب رقم', 'Order') }} #{{ order.orderNumber }}</h2>
                         <span class="rounded-full px-2.5 py-1 text-[11px] font-extrabold ring-1" [ngClass]="tone(order.orderStatus)">{{ statusLabel(order) }}</span>
+                        @if (order.actions.paymentProblem) {
+                          <span class="rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-extrabold text-rose-700 ring-1 ring-rose-200">{{ language.t('لم يكتمل الدفع', 'Payment not completed') }}</span>
+                        } @else if (order.actions.needsConfirmation) {
+                          <span class="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 ring-1 ring-amber-200">{{ order.paymentMethod === 'Card' ? language.t('مدفوع · بانتظار تأكيدك', 'Paid · awaiting your confirmation') : language.t('بانتظار تأكيدك على واتساب', 'Awaiting your WhatsApp confirmation') }}</span>
+                        }
                       </div>
                       <p class="mt-1 text-xs text-gray-500">{{ date(order.createdAt) }} · {{ order.itemCount }} {{ language.t('صنف', 'items') }}</p>
                       <p class="mt-2 line-clamp-1 text-sm text-gray-700">{{ itemsLabel(order) }}</p>
@@ -76,7 +81,7 @@ type Scope = 'active' | 'past';
                   </div>
                   <div class="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-dashed border-orange-100 pt-3">
                     <a [routerLink]="['/account/orders', order.orderId]" class="rounded-xl px-3.5 py-2 text-xs font-extrabold text-primaryDark ring-1 ring-orange-200 transition hover:bg-orange-50">
-                      {{ order.isActive ? language.t('تتبع الطلب', 'Track order') : language.t('التفاصيل', 'Details') }}
+                      {{ order.actions.paymentProblem || order.actions.needsConfirmation ? language.t('اتخذ إجراء', 'Take action') : order.isActive ? language.t('تتبع الطلب', 'Track order') : language.t('التفاصيل', 'Details') }}
                     </a>
                     @if (order.canReorder) {
                       <a [routerLink]="['/account/orders', order.orderId, 'reorder']" class="rounded-xl bg-primary px-3.5 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-primaryDark">↻ {{ language.t('اطلب مرة أخرى', 'Order again') }}</a>

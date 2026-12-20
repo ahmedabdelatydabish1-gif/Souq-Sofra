@@ -1,5 +1,5 @@
 import { environment } from '../../../../../environments/environment';
-import { Component, inject, signal, OnInit } from '@angular/core';
+import { Component, computed, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Router, RouterModule } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -134,6 +134,16 @@ import { CustomerAuthService } from '../../../../core/services/customer-auth.ser
                   </div>
                 </div>
 
+                @if (loginRequired()) {
+                  <div class="rounded-2xl border border-orange-200 bg-orange-50/60 p-5 text-center">
+                    <span class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-2xl shadow-sm" aria-hidden="true">🔐</span>
+                    <h3 class="font-baloo text-lg font-black text-primaryDark">{{ language.t('سجّل الدخول لإتمام الطلب', 'Sign in to place your order') }}</h3>
+                    <p class="mt-1 text-xs leading-5 text-gray-600">{{ language.t('سلتك محفوظة. بعد تسجيل الدخول نرجعك هنا مباشرة لإكمال الطلب ومتابعته.', 'Your cart is saved. After signing in we bring you straight back here to finish and track your order.') }}</p>
+                    <button type="button" (click)="goToLogin()" class="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-primary px-5 py-3 text-sm font-extrabold text-white shadow-lg shadow-orange-900/15 transition hover:bg-primaryDark">
+                      {{ language.t('تسجيل الدخول والمتابعة', 'Sign in and continue') }}
+                    </button>
+                  </div>
+                } @else {
                 <div>
                   <div class="mb-3 flex items-center justify-between gap-2">
                     <h3 class="text-sm font-extrabold text-primaryDark">{{ language.t('طريقة الاستلام', 'Fulfillment method') }}</h3>
@@ -223,6 +233,7 @@ import { CustomerAuthService } from '../../../../core/services/customer-auth.ser
                     </p>
                   </div>
                 }
+                }
               </div>
             </aside>
           </div>
@@ -242,6 +253,13 @@ export class CartPageComponent implements OnInit {
   language = inject(LanguageService);
   /** Set when the customer came from "Order again → Edit details". */
   private prefill: CheckoutPrefill | null = null;
+  /** Guests can fill the cart, but must sign in before placing an order (when a sign-in method is enabled). */
+  private signInEnabled = signal(false);
+  loginRequired = computed(() => this.signInEnabled() && this.customerAuth.ready() && !this.customerAuth.isSignedIn());
+
+  goToLogin() {
+    this.router.navigate(['/account/login'], { queryParams: { returnUrl: '/cart' } });
+  }
   locationService = inject(LocationService);
   readonly emirates = ['أبوظبي', 'دبي', 'الشارقة', 'عجمان', 'أم القيوين', 'رأس الخيمة', 'الفجيرة'];
   zones = signal<DeliveryZone[]>(DEFAULT_DELIVERY_ZONES);
@@ -285,6 +303,7 @@ export class CartPageComponent implements OnInit {
 
   ngOnInit() {
     this.applyPrefill();
+    this.customerAuth.providers().subscribe({ next: result => this.signInEnabled.set(result.providers.length > 0), error: () => {} });
     this.api.getSettings().subscribe({ next: settings => {
       const allowed: PaymentMethod[] = ['Card', 'Cash', 'WhatsApp'];
       const cardReady = settings['CardPaymentsAvailable'] === 'true';
@@ -464,7 +483,8 @@ export class CartPageComponent implements OnInit {
           this.isSubmitting.set(true);
           this.api.createCardSession(order.orderId, token).subscribe({
             next: session => { window.location.href = session.url; },
-            error: () => { this.isSubmitting.set(false); this.router.navigate(['/order', order.orderId], { queryParams: { t: token } }); }
+            // The order is saved; show the payment-problem options (My Orders / WhatsApp).
+            error: () => { this.isSubmitting.set(false); this.router.navigate(['/payment/cancel'], { queryParams: { orderId: order.orderId, t: token, reason: 'session_error' } }); }
           });
           return;
         }
@@ -472,6 +492,12 @@ export class CartPageComponent implements OnInit {
       },
       error: (error) => {
         this.isSubmitting.set(false);
+        if (error?.status === 401 && error?.error?.code === 'login_required') {
+          this.customerAuth.clearLocalSession();
+          this.showError(this.language.t('سجّل الدخول لإتمام الطلب. سلتك محفوظة.', 'Please sign in to place your order. Your cart is saved.'));
+          this.goToLogin();
+          return;
+        }
         this.showError(this.language.isEnglish() ? 'The order could not be saved. Your cart is unchanged. Please try again.' : (error?.error?.message || 'تعذر حفظ الطلب على الخادم. بقيت السلة كما هي، حاول مرة أخرى.'));
       }
     });

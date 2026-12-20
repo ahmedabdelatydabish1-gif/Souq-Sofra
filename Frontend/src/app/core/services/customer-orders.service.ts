@@ -18,6 +18,16 @@ export class CustomerOrdersService {
     return this.http.get<CustomerOrderDetail>(`${this.apiUrl}/${orderId}`);
   }
 
+  /** Cancels an unpaid card order, or a paid one not yet confirmed (refunded in full). */
+  cancel(orderId: number): Observable<{ success: boolean; orderStatus: string; paymentStatus: string; refund: 'none' | 'pending' | 'refunded' }> {
+    return this.http.post<{ success: boolean; orderStatus: string; paymentStatus: string; refund: 'none' | 'pending' | 'refunded' }>(`${this.apiUrl}/${orderId}/cancel`, {});
+  }
+
+  /** Switches an unpaid card order to Cash or WhatsApp. */
+  changePaymentMethod(orderId: number, paymentMethod: 'Cash' | 'WhatsApp'): Observable<{ success: boolean; paymentMethod: string; paymentStatus: string }> {
+    return this.http.post<{ success: boolean; paymentMethod: string; paymentStatus: string }>(`${this.apiUrl}/${orderId}/payment-method`, { paymentMethod });
+  }
+
   /** Live re-validation of a past order: availability and current prices. Nothing is created. */
   reorderPreview(orderId: number): Observable<ReorderPreview> {
     return this.http.post<ReorderPreview>(`${this.apiUrl}/${orderId}/reorder-preview`, {});

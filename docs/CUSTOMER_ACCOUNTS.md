@@ -131,3 +131,41 @@ No schema change and no change to the account, session, token or orders code is 
 - [ ] Choose Edit details: the cart is filled with the items, and checkout is pre-filled with the name, phone, zone, map pin, notes and payment method.
 - [ ] Wait 15 minutes or more, then open My orders: the session refreshes silently.
 - [ ] Remove `CustomerAuth:Google:ClientId`: the login page says sign-in is unavailable, and guest checkout still works.
+
+## 5. WhatsApp confirmation, payment recovery and the checkout login gate
+
+### Every order is confirmed on WhatsApp
+| Payment | After placing the order | Message says |
+|---|---|---|
+| Cash | The status page asks the customer to **Confirm Order via WhatsApp** | "Cash payment - Cash at restaurant (pickup)" or "Cash payment - Cash on delivery" |
+| WhatsApp | Same as before: send the order on WhatsApp to get payment details | Asks for payment details |
+| Card (paid) | "Payment succeeded, but the order is not confirmed yet" with a **Confirm Order via WhatsApp** button | "Card - paid online ✓" |
+
+- Tapping Confirm calls `POST /api/orders/{id}/whatsapp/confirm?token=…`, which records `Orders.WhatsAppConfirmedAt` (first time only) and returns the `wa.me` link. The app can only record that WhatsApp was *opened* with the message; the restaurant receiving it is the real confirmation.
+- The kitchen rules have not changed: staff can still start an order without the WhatsApp confirmation.
+- All messages come from one builder (`WhatsAppOrderMessage`) and always include the **signed-in account's name**. If the name typed at checkout is different, it is shown as "Recipient name".
+
+### Customer actions (My Orders, computed by `CustomerOrdersController.ActionsFor`)
+| Order state | Actions |
+|---|---|
+| Card paid, not confirmed, kitchen not started | Confirm Order · **Cancel order (refund)**. The refund goes through Stripe for the full amount and can stay "pending" until Stripe's webhook arrives. |
+| Card unpaid (page closed, failed, or never opened), kitchen not started | Retry payment · Change to Cash or WhatsApp (same checks as checkout: method enabled, cash limit, no-shows) · Chat with the restaurant · Cancel |
+| Cash or WhatsApp, not confirmed | Confirm on WhatsApp. Customers cannot cancel these themselves; they contact the restaurant. |
+
+Endpoints: `POST /api/customer/orders/{id}/cancel` and `POST /api/customer/orders/{id}/payment-method` with body `{ "paymentMethod": "Cash" | "WhatsApp" }`.
+
+### Payment failure flow
+The Stripe cancel URL, and any error opening the card page (`reason=session_error`), lead to `/payment/cancel`. The order is kept, and the customer gets two options:
+1. **Go to My Orders**: retry payment, change the payment method, or cancel.
+2. **Chat with the restaurant**: `GET /api/orders/{id}/whatsapp?purpose=payment-issue&issue=…` builds a message with the customer's name, the full order and the problem. Issue codes are a fixed list (`cancelled | failed | session_error | expired`), so the browser cannot inject text into the message.
+
+`/payment/success` keeps checking for up to about 50 seconds while Stripe's webhook arrives, then shows the paid-but-not-confirmed screen.
+
+### Login gate at checkout
+Guests can browse, customize items and edit the cart, which is saved in localStorage. In the cart, the checkout form is replaced by **Sign in and continue**, which returns to `/cart` after sign-in. The server enforces the same rule: `POST /api/orders` returns `401 { code: "login_required" }` without a customer session, whenever at least one sign-in method is configured. With none configured, guest checkout keeps working.
+
+### Safety net for lost Stripe webhooks
+The webhook is still the main signal, but the server no longer depends on it alone:
+- **While the customer waits:** `/payment/success` calls `POST /api/payments/{id}/card/sync?token=…` on each check, and the order page calls it once on load. The API asks Stripe for the checkout's status and, if it's paid, applies it immediately.
+- **In the background:** every minute, `PaymentExpiryJob` first asks Stripe about checkouts that have been open for at least 1 minute, and only then expires unpaid orders. A paid order is never cancelled as unpaid, even if the customer closed the browser.
+- Both paths use the same code as the webhook (`CompleteCardCheckoutAsync`), which ignores repeats, so a payment is never counted twice. When this safety net recovers a payment, a warning is logged ("webhook did not arrive"). If you see that warning in production, check the Stripe webhook setup.
